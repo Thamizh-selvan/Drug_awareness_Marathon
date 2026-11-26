@@ -1,0 +1,220 @@
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+from secrets import token_urlsafe
+from typing import Literal
+from uuid import UUID, uuid4
+
+import yaml
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from sqlalchemy import Column, ForeignKey, Integer, MetaData, String, Table, UniqueConstraint
+from sqlalchemy import create_engine, delete, func, insert, select, update
+from sqlalchemy.engine import URL
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+ROOT = Path(__file__).resolve().parents[1]
+COOKIE = "track_demo_session"
+MAX_DEMO_REGISTRATIONS = 1000
+metadata = MetaData()
+registrations = Table(
+    "demo_registrations", metadata,
+    Column("id", String, primary_key=True),
+    Column("owner_hash", String, nullable=False),
+    Column("request_key", String, nullable=False),
+    Column("name", String, nullable=False),
+    Column("category", String, nullable=False),
+    Column("category_label", String, nullable=False),
+    Column("shirt_size", String, nullable=False),
+    Column("created_at", String, nullable=False),
+    UniqueConstraint("owner_hash", "request_key"),
+)
+payments = Table(
+    "demo_payments", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("registration_id", ForeignKey("demo_registrations.id"), unique=True, nullable=False),
+    Column("amount_paise", Integer, nullable=False),
+    Column("currency", String, nullable=False),
+    Column("status", String, nullable=False),
+    Column("updated_at", String, nullable=False),
+)
+
+
+class DemoRegistration(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=2, max_length=120)
+    category: str = Field(min_length=1, max_length=30)
+    shirt_size: Literal["XS", "S", "M", "L", "XL", "XXL"]
+    request_key: UUID
+    demo_only: Literal[True]
+
+
+class DemoPayment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outcome: Literal["success", "failed", "cancelled"]
+
+
+def create_app(database_path: Path | None = None) -> FastAPI:
+    render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip().lower()
+    if render_host and not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.onrender\.com", render_host):
+        raise ValueError("RENDER_EXTERNAL_HOSTNAME must be the assigned onrender.com hostname.")
+    public_origin = f"https://{render_host}" if render_host else None
+    database_path = database_path or ROOT / "demo.sqlite3"
+    engine = create_engine(
+        URL.create("sqlite", database=str(database_path)),
+        connect_args={"check_same_thread": False, "timeout": 10},
+    )
+    with (ROOT / "backend/app/config/event.yaml").open(encoding="utf-8") as config_file:
+        config = yaml.safe_load(config_file)
+    categories = {category["id"]: category for category in config["categories"]}
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        with engine.begin() as connection:
+            connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+        metadata.create_all(engine)
+        yield
+        engine.dispose()
+
+    application = FastAPI(title="Demo checkout", lifespan=lifespan, docs_url=None, redoc_url=None)
+    limiter = Limiter(key_func=lambda: "shared-demo", enabled=bool(public_origin), storage_uri="memory://")
+    application.state.limiter = limiter
+    application.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    application.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", *([render_host] if render_host else [])])
+
+    @application.middleware("http")
+    async def demo_request_checks(request: Request, call_next):
+        if request.method not in {"GET", "HEAD"}:
+            origin = request.headers.get("origin")
+            expected_origin = public_origin or str(request.base_url).rstrip("/")
+            if (origin is not None or public_origin) and origin != expected_origin:
+                return JSONResponse({"detail": "Same-origin demo requests only."}, status_code=403)
+            if request.headers.get("x-demo-request") != "1":
+                return JSONResponse({"detail": "Missing demo request header."}, status_code=403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
+
+    def owner_hash(request: Request) -> str:
+        token = request.cookies.get(COOKIE)
+        if not token or len(token) > 100:
+            raise HTTPException(401, "Open the demo page to begin a session.")
+        return sha256(token.encode()).hexdigest()
+
+    def order_query():
+        return select(
+            registrations.c.id, registrations.c.name, registrations.c.category,
+            registrations.c.category_label, registrations.c.shirt_size, registrations.c.created_at,
+            payments.c.id.label("payment_number"), payments.c.amount_paise, payments.c.currency,
+            payments.c.status,
+        ).join(payments, payments.c.registration_id == registrations.c.id)
+
+    def public_order(row) -> dict:
+        result = dict(row)
+        result["demo_only"] = True
+        result["bib"] = f"DEMO-{result.pop('payment_number'):06d}" if result["status"] == "success" else None
+        result.pop("payment_number", None)
+        return result
+
+    @application.get("/api/event")
+    def get_event():
+        return {key: config[key] for key in ("event", "categories", "registration")}
+
+    @application.get("/api/demo/config")
+    def get_demo_config(request: Request, response: Response):
+        if not request.cookies.get(COOKIE):
+            response.set_cookie(COOKIE, token_urlsafe(32), httponly=True, secure=bool(public_origin), samesite="strict", max_age=86400)
+        return {"demo_only": True, "ephemeral_storage": bool(public_origin), **config["demo"]}
+
+    @application.get("/api/health")
+    def health():
+        with engine.connect() as connection:
+            connection.exec_driver_sql("SELECT 1")
+        return {"status": "ok", "mode": "demo", "database": "sqlite"}
+
+    @application.get("/api/demo/registrations")
+    def my_registrations(request: Request):
+        owner = owner_hash(request)
+        with engine.connect() as connection:
+            rows = connection.execute(order_query().where(registrations.c.owner_hash == owner)
+                                      .order_by(registrations.c.created_at.desc()).limit(10)).mappings()
+            return [public_order(row) for row in rows]
+
+    @application.post("/api/demo/registrations", status_code=201)
+    @limiter.shared_limit("60/minute", scope="demo-writes")
+    def create_registration(payload: DemoRegistration, request: Request):
+        owner = owner_hash(request)
+        if payload.category not in categories:
+            raise HTTPException(422, "Choose an available category.")
+        with engine.begin() as connection:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            previous = connection.execute(order_query().where(
+                registrations.c.owner_hash == owner,
+                registrations.c.request_key == str(payload.request_key),
+            )).mappings().first()
+            if previous:
+                if any(previous[key] != getattr(payload, key) for key in ("name", "category", "shirt_size")):
+                    raise HTTPException(409, "This demo request was already saved with different details.")
+                return public_order(previous)
+            if public_origin and connection.scalar(select(func.count()).select_from(registrations)) >= MAX_DEMO_REGISTRATIONS:
+                raise HTTPException(503, "Demo storage is full. Clear your demo entries before trying again.")
+            identifier = str(uuid4())
+            now = datetime.now(timezone.utc).isoformat()
+            connection.execute(insert(registrations).values(
+                id=identifier, owner_hash=owner, request_key=str(payload.request_key), name=payload.name,
+                category=payload.category, category_label=categories[payload.category]["label"],
+                shirt_size=payload.shirt_size, created_at=now,
+            ))
+            connection.execute(insert(payments).values(
+                registration_id=identifier, amount_paise=config["demo"]["amount_paise"],
+                currency=config["demo"]["currency"], status="pending", updated_at=now,
+            ))
+            return public_order(connection.execute(order_query().where(registrations.c.id == identifier)).mappings().one())
+
+    @application.post("/api/demo/registrations/{identifier}/payment")
+    @limiter.shared_limit("60/minute", scope="demo-writes")
+    def simulate_payment(identifier: UUID, payload: DemoPayment, request: Request):
+        owner = owner_hash(request)
+        with engine.begin() as connection:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            query = order_query().where(registrations.c.id == str(identifier), registrations.c.owner_hash == owner)
+            current = connection.execute(query).mappings().first()
+            if not current:
+                raise HTTPException(404, "Demo registration not found.")
+            if current["status"] not in {"pending", payload.outcome}:
+                raise HTTPException(409, "This simulation has already finished. Start a new demo to try another outcome.")
+            connection.execute(update(payments).where(payments.c.registration_id == str(identifier)).values(
+                status=payload.outcome, updated_at=datetime.now(timezone.utc).isoformat(),
+            ))
+            return public_order(connection.execute(query).mappings().one())
+
+    @application.delete("/api/demo/registrations", status_code=204)
+    @limiter.shared_limit("60/minute", scope="demo-writes")
+    def clear_my_demo(request: Request):
+        owner = owner_hash(request)
+        with engine.begin() as connection:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            owned_ids = select(registrations.c.id).where(registrations.c.owner_hash == owner)
+            connection.execute(delete(payments).where(payments.c.registration_id.in_(owned_ids)))
+            connection.execute(delete(registrations).where(registrations.c.owner_hash == owner))
+        return Response(status_code=204)
+
+    @application.get("/")
+    def index():
+        return FileResponse(ROOT / "docs/wireframe.html")
+
+    application.mount("/", StaticFiles(directory=ROOT / "docs"), name="preview")
+    return application
+
+
+app = create_app()

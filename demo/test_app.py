@@ -1,0 +1,134 @@
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from demo.app import COOKIE, create_app
+
+
+class CheckoutTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.database = Path(self.temporary.name) / "test.sqlite3"
+        self.client = TestClient(create_app(self.database), headers={"X-Demo-Request": "1"})
+        self.client.__enter__()
+        self.client.get("/api/demo/config")
+
+    def tearDown(self):
+        self.client.__exit__(None, None, None)
+        self.temporary.cleanup()
+
+    def payload(self):
+        return {"name": "Demo Runner", "category": "3k", "shirt_size": "M", "request_key": str(uuid4()), "demo_only": True}
+
+    def order(self):
+        response = self.client.post("/api/demo/registrations", json=self.payload())
+        self.assertEqual(response.status_code, 201)
+        return response.json()
+
+    def test_success_is_persistent_and_idempotent(self):
+        order = self.order()
+        url = f"/api/demo/registrations/{order['id']}/payment"
+        paid = self.client.post(url, json={"outcome": "success"}).json()
+        self.assertTrue(paid["bib"].startswith("DEMO-"))
+        self.assertEqual(self.client.post(url, json={"outcome": "success"}).json(), paid)
+        self.assertEqual(self.client.post(url, json={"outcome": "failed"}).status_code, 409)
+        token = self.client.cookies.get(COOKIE)
+        with TestClient(create_app(self.database)) as reopened:
+            reopened.cookies.set(COOKIE, token)
+            self.assertEqual(reopened.get("/api/demo/registrations").json()[0], paid)
+
+    def test_failed_and_cancelled_never_issue_bib(self):
+        for outcome in ("failed", "cancelled"):
+            order = self.order()
+            result = self.client.post(f"/api/demo/registrations/{order['id']}/payment", json={"outcome": outcome})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()["status"], outcome)
+            self.assertIsNone(result.json()["bib"])
+
+    def test_concurrent_duplicate_registration(self):
+        payload = self.payload()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            responses = list(pool.map(lambda _: self.client.post("/api/demo/registrations", json=payload), range(4)))
+        self.assertTrue(all(response.status_code == 201 for response in responses))
+        self.assertEqual(len({response.json()["id"] for response in responses}), 1)
+        self.assertEqual(len(self.client.get("/api/demo/registrations").json()), 1)
+
+    def test_validation_and_server_owned_amount(self):
+        for invalid in ({"name": "  "}, {"category": "missing"}, {"shirt_size": "3XL"}, {"demo_only": False}, {"amount_paise": 1}):
+            self.assertEqual(self.client.post("/api/demo/registrations", json={**self.payload(), **invalid}).status_code, 422)
+        self.assertEqual(self.order()["amount_paise"], self.client.get("/api/demo/config").json()["amount_paise"])
+
+    def test_session_isolation_and_cross_origin_rejection(self):
+        order = self.order()
+        with TestClient(create_app(self.database), headers={"X-Demo-Request": "1"}) as stranger:
+            stranger.get("/api/demo/config")
+            self.assertEqual(stranger.get("/api/demo/registrations").json(), [])
+            self.assertEqual(stranger.post(f"/api/demo/registrations/{order['id']}/payment", json={"outcome": "success"}).status_code, 404)
+        rejected = self.client.post("/api/demo/registrations", json=self.payload(), headers={"Origin": "https://example.com"})
+        self.assertEqual(rejected.status_code, 403)
+
+    def test_clear_own_data_and_do_not_serve_database(self):
+        self.order()
+        self.assertEqual(self.client.delete("/api/demo/registrations").status_code, 204)
+        self.assertEqual(self.client.get("/api/demo/registrations").json(), [])
+        self.assertEqual(self.client.get("/demo.sqlite3").status_code, 404)
+
+    def test_render_https_cookie_origin_and_hostname(self):
+        hostname = "track-deploy-test.onrender.com"
+        origin = f"https://{hostname}"
+        with patch.dict("os.environ", {"RENDER_EXTERNAL_HOSTNAME": hostname}):
+            application = create_app(self.database)
+        with TestClient(application, base_url=origin, headers={"X-Demo-Request": "1", "Origin": origin}) as hosted:
+            response = hosted.get("/api/demo/config")
+            self.assertTrue(response.json()["ephemeral_storage"])
+            self.assertIn("Secure", response.headers["set-cookie"])
+            self.assertEqual(hosted.post("/api/demo/registrations", json=self.payload()).status_code, 201)
+            proxied = hosted.post(f"http://{hostname}/api/demo/registrations", json=self.payload(), headers={"Cookie": f"{COOKIE}={hosted.cookies.get(COOKIE)}"})
+            self.assertEqual(proxied.status_code, 201)
+            self.assertEqual(hosted.post("/api/demo/registrations", json=self.payload(), headers={"Origin": "https://example.com"}).status_code, 403)
+            self.assertEqual(hosted.get("/api/health", headers={"Host": "other.onrender.com"}).status_code, 400)
+            del hosted.headers["Origin"]
+            self.assertEqual(hosted.post("/api/demo/registrations", json=self.payload()).status_code, 403)
+
+    def test_render_rejects_wildcard_hostname(self):
+        with patch.dict("os.environ", {"RENDER_EXTERNAL_HOSTNAME": "*.onrender.com"}):
+            with self.assertRaises(ValueError):
+                create_app(self.database)
+
+    def test_render_shared_write_limit_keeps_health_available(self):
+        hostname = "track-limit-test.onrender.com"
+        origin = f"https://{hostname}"
+        with patch.dict("os.environ", {"RENDER_EXTERNAL_HOSTNAME": hostname}):
+            application = create_app(self.database)
+        with TestClient(application, base_url=origin, headers={"X-Demo-Request": "1", "Origin": origin}) as hosted:
+            hosted.get("/api/demo/config")
+            self.assertEqual(hosted.post("/api/demo/registrations", json=self.payload()).status_code, 201)
+            missing_payment = f"/api/demo/registrations/{uuid4()}/payment"
+            for attempt in range(59):
+                self.assertEqual(hosted.post(missing_payment, json={"outcome": "success"}).status_code, 404, attempt)
+            self.assertEqual(hosted.delete("/api/demo/registrations").status_code, 429)
+            self.assertEqual(hosted.get("/api/health").status_code, 200)
+
+    def test_render_storage_cap_preserves_replay_and_clear(self):
+        hostname = "track-cap-test.onrender.com"
+        origin = f"https://{hostname}"
+        with patch.dict("os.environ", {"RENDER_EXTERNAL_HOSTNAME": hostname}):
+            application = create_app(self.database)
+        with patch("demo.app.MAX_DEMO_REGISTRATIONS", 1), TestClient(application, base_url=origin, headers={"X-Demo-Request": "1", "Origin": origin}) as hosted:
+            hosted.get("/api/demo/config")
+            payload = self.payload()
+            first = hosted.post("/api/demo/registrations", json=payload)
+            self.assertEqual(first.status_code, 201)
+            self.assertEqual(hosted.post("/api/demo/registrations", json=payload).json(), first.json())
+            self.assertEqual(hosted.post("/api/demo/registrations", json=self.payload()).status_code, 503)
+            self.assertEqual(hosted.delete("/api/demo/registrations").status_code, 204)
+            self.assertEqual(hosted.post("/api/demo/registrations", json=self.payload()).status_code, 201)
+
+
+if __name__ == "__main__":
+    unittest.main()

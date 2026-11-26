@@ -1,0 +1,37 @@
+event:
+  name_en: "Kalpaganur Run for Hope"
+  name_ta: "கல்பகனூர் நம்பிக்கை ஓட்டம்"
+  tagline_en: "Fight Against Drugs"
+  tagline_ta: "போதைக்கு எதிரான ஓட்டம்"
+  edition: "Drug Awareness Marathon 2026"
+  date: "2026-12-27"
+  start_time: "TBD"
+  timezone: "Asia/Kolkata"
+  venue: "Govt. Higher Secondary School Ground, Kalpaganur, Attur Tk, Salem Dt 636109"
+  venue_geo: { lat: TBD, lng: TBD }
+  instagram: "adhithakarikalan_aura"
+  total_prize_inr: 100000
+  prize_breakdown: TBD
+  organiser_legal_name: TBD
+  contact: { phone: TBD, email: TBD, address: TBD }
+categories:
+  - id: "3k"
+    label: "3 km Walk / Run"
+    distance_km: 3
+    fee_inr: TBD
+    slot_cap: TBD
+    min_age: TBD
+  - id: "7k"
+    label: "7 km Walk / Run"
+    distance_km: 7
+    fee_inr: TBD
+    slot_cap: TBD
+    min_age: TBD
+registration:
+  opens_at: TBD
+  closes_at: TBD
+  tshirt_sizes: [XS, S, M, L, XL, XXL]
+  refund_window_days: TBD
+demo:
+  amount_paise: 25000
+  currency: INR

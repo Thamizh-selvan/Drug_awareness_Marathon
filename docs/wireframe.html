@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>The Track | Design Wireframe</title>
+  <style>
+    :root { --track: #d7263d; --gold: #ffc20e; --ink: #1a1a1a; --blue: #1e3a8a; --green: #2e7d32; --paper: #faf7f0; --line: #d8d8d8; }
+    * { box-sizing: border-box; letter-spacing: 0; }
+    body { margin: 0; color: white; background: #133c33; font: 16px/1.55 "Trebuchet MS", sans-serif; }
+    .course-scene { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+    .course-position { position: fixed; top: 36px; right: 36px; z-index: 2; display: grid; gap: 4px; text-align: right; color: white; pointer-events: none; text-shadow: 0 2px 8px #000; }
+    .course-position span { font: 11px monospace; }
+    .course-position strong { font: 56px/1 Impact, sans-serif; }
+    h1, h2, h3, p { margin: 0 0 16px; }
+    h1, h2, .distance, .prize-total { font-family: "Bebas Neue", Impact, "Arial Narrow", sans-serif; font-weight: 400; line-height: 1.08; }
+    h1 { font-size: 88px; max-width: 780px; overflow-wrap: anywhere; text-transform: uppercase; }
+    h2 { font-size: 48px; text-transform: uppercase; }
+    h3 { font-size: 20px; }
+    a { color: inherit; text-underline-offset: 4px; }
+    a, button, input, summary, select { -webkit-tap-highlight-color: transparent; }
+    :focus-visible { outline: 3px solid var(--gold); outline-offset: 5px; }
+    .hero :focus-visible, .track :focus-visible { outline-color: var(--gold); }
+    .skip { position: fixed; left: 16px; top: -90px; z-index: 5; padding: 12px; background: white; color: var(--ink); }
+    .skip:focus { top: 12px; }
+    .shell { margin-left: 64px; }
+    .inner { width: 74%; max-width: 1050px; margin: 0; padding: 64px 64px 64px 48px; }
+    header .inner { padding-top: 18px; padding-bottom: 18px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+    .brand { max-width: 230px; font-weight: bold; line-height: 1.25; text-decoration: none; }
+    nav { display: flex; align-items: center; gap: 24px; }
+    nav a { display: inline-flex; align-items: center; min-height: 44px; }
+    .phase { margin: 0; padding: 8px 48px; font-size: 10px; color: #c1d4cc; }
+    .eyebrow { font: bold 12px/1.5 "Trebuchet MS", sans-serif; text-transform: uppercase; }
+    .muted { color: #d4e0da; }
+    .hero { color: white; }
+    .hero .inner { padding-top: 32px; padding-bottom: 48px; }
+    .hero h1 { color: var(--gold); }
+    .hero .eyebrow { color: var(--gold); }
+    .tamil { font-family: "Noto Sans Tamil", "Nirmala UI", sans-serif; line-height: 1.7; }
+    .hero .tamil { font-size: 17px; }
+    .hero-copy { max-width: 780px; }
+    .hero-meta { margin-top: 24px; display: grid; grid-template-columns: 1fr 1.3fr; gap: 24px; max-width: 650px; }
+    .hero-meta p { margin-bottom: 4px; }
+    .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 28px; margin-top: 20px; }
+    .flag { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 12px 28px 12px 20px; font-weight: bold; text-decoration: none; color: var(--ink); background: var(--gold); clip-path: polygon(0 0, 100% 0, 94% 50%, 100% 100%, 0 100%); }
+    .flag:focus-visible { outline: none; box-shadow: inset 0 0 0 4px white, inset 0 0 0 7px var(--ink); }
+    .clock { display: grid; grid-template-columns: repeat(4, 58px); gap: 6px; font-variant-numeric: tabular-nums; text-align: center; }
+    .clock strong { display: block; font: 32px/1.2 monospace; border-top: 1px solid #ffffff80; border-bottom: 1px solid #ffffff80; padding: 4px 0; background: #10271f; }
+    .clock small { font-size: 10px; }
+    .clock-note { font-size: 12px; margin: 8px 0 0; }
+    section { scroll-margin-top: 16px; position: relative; }
+    section:not(.hero) .inner { padding-top: 96px; padding-bottom: 96px; }
+    .section-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 24px; margin-bottom: 20px; }
+    .marker { color: var(--gold); white-space: nowrap; font: bold 14px monospace; }
+    .track { position: fixed; inset: 0 auto 0 0; width: 64px; background: #102b23e6; z-index: 3; color: #b5c8be; border-right: 1px solid #ffffff30; }
+    .track::before { content: ""; position: absolute; inset: 38px 31px; border-left: 1px solid #ffffff30; pointer-events: none; }
+    .track nav { height: 100%; padding: 18px 0; flex-direction: column; justify-content: space-between; gap: 0; }
+    .track a { justify-content: center; width: 100%; font: bold 11px monospace; text-decoration: none; position: relative; background: #102b23; }
+    .track a:hover, .track a[aria-current="location"] { color: var(--gold); }
+    .runner { width: 20px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; margin-right: 3px; }
+    fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+    legend { padding: 0; margin-bottom: 16px; }
+    .lanes { display: grid; grid-template-columns: 1fr; gap: 0; }
+    .lane { cursor: pointer; display: grid; grid-template-columns: 24px 90px 1fr; gap: 20px; align-items: center; padding: 24px 16px; border: 0; border-top: 2px solid #ffffffb0; border-bottom: 1px solid #ffffff60; background: #102b2366; }
+    .lane:has(input:checked) { color: var(--gold); background: #102b23d9; box-shadow: inset 5px 0 var(--gold); }
+    input[type=radio] { width: 20px; height: 20px; accent-color: var(--gold); margin: 0; }
+    .distance { font-size: 76px; display: block; }
+    .unit { display: block; font: bold 12px "Trebuchet MS", sans-serif; }
+    .lane strong, .lane small { display: block; }
+    .lane small { margin-top: 8px; color: #d4e0da; }
+    .route-strip { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 4px solid var(--gold); margin-top: 48px; gap: 16px; }
+    .checkpoint { padding-top: 12px; }
+    .checkpoint::before { content: ""; display: block; width: 12px; height: 12px; background: var(--gold); margin-top: -20px; margin-bottom: 12px; }
+    .checkpoint small { display: block; color: #d4e0da; }
+    .registration { background: transparent; }
+    .bib-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+    .field { display: block; margin-bottom: 18px; }
+    .field input, .field select { width: 100%; margin-top: 6px; min-height: 48px; border: 1px solid #9eb4a7; border-radius: 2px; padding: 10px 12px; background: #f5f8f4; color: var(--ink); font: inherit; }
+    .bib { background: var(--paper); color: var(--ink); border: 1px solid #aaa; border-radius: 4px; text-align: center; min-width: 0; overflow-wrap: anywhere; transform: rotate(2deg); box-shadow: 8px 12px 0 #0003; }
+    .bib-band { padding: 12px; background: var(--track); color: white; font-weight: bold; }
+    .bib-content { padding: 24px; }
+    .bib-number { font: bold 64px/1.2 monospace; font-variant-numeric: tabular-nums; margin: 16px 0; }
+    .bib-name { min-height: 56px; font-weight: bold; font-size: 22px; }
+    .bib small { display: block; }
+    .status { border-left: 3px solid var(--gold); padding-left: 16px; }
+    .pledge { border: 0; }
+    .pledge blockquote { margin: 32px 0; max-width: 800px; font-size: 32px; line-height: 1.4; }
+    .pledge-summary { display: flex; flex-wrap: wrap; gap: 24px; align-items: baseline; }
+    .prize-total { font-size: 80px; font-variant-numeric: tabular-nums; color: var(--gold); }
+    .podium { max-width: 540px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; align-items: end; margin-top: 24px; }
+    .podium div { padding: 18px 8px; background: #e2ede2; color: var(--ink); text-align: center; border-top: 3px solid #aaa; min-height: 76px; }
+    .podium div:nth-child(2) { min-height: 120px; background: var(--gold); border-color: var(--ink); }
+    .podium div:first-child { min-height: 96px; }
+    .podium strong, .podium small { display: block; }
+    details { border-bottom: 1px solid #ffffff50; padding: 8px 0; }
+    summary { cursor: pointer; padding: 14px 0; font-weight: bold; }
+    details p { max-width: 760px; }
+    .community-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; }
+    footer { border: 0; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 20px 0; }
+    .footer-links a { min-height: 44px; display: inline-flex; align-items: center; }
+    .legal-list { margin-top: 24px; }
+    button { font: inherit; cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: 0.55; }
+    .demo-button { min-height: 48px; padding: 12px 18px; border: 1px solid var(--gold); border-radius: 4px; background: var(--gold); color: var(--ink); font-weight: bold; }
+    .demo-button.secondary { background: transparent; color: inherit; border-color: currentColor; }
+    .demo-consent { display: flex; gap: 12px; margin-bottom: 20px; align-items: start; font-size: 14px; }
+    .demo-consent input { flex: 0 0 20px; width: 20px; height: 20px; accent-color: var(--gold); }
+    .demo-note { font-size: 13px; margin: 12px 0; }
+    .demo-records { margin-top: 48px; }
+    .demo-records ol { list-style: none; padding: 0; }
+    .demo-records li { border-top: 1px solid #ffffff50; padding: 16px 0; display: flex; align-items: center; gap: 16px; justify-content: space-between; }
+    .demo-records li div { min-width: 0; overflow-wrap: anywhere; }
+    .demo-records small { display: block; color: #d4e0da; }
+    .checkout { color: var(--ink); background: #fafdf9; width: min(460px, calc(100% - 32px)); max-height: calc(100dvh - 40px); padding: 28px; border: 0; border-top: 6px solid var(--gold); border-radius: 6px; box-shadow: 0 24px 100px #0008; }
+    .checkout::backdrop { background: #0b211cce; }
+    .checkout header { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+    .checkout h2 { font-size: 30px; margin: 0; }
+    .checkout .close { align-self: start; min-width: 44px; height: 44px; border: 0; background: none; font-size: 30px; line-height: 1; }
+    .checkout img { width: 44px; height: 55px; }
+    .checkout .amount { font: 48px/1.2 Impact, sans-serif; margin: 24px 0 8px; }
+    .checkout .outcomes { display: grid; gap: 12px; margin-top: 24px; }
+    .checkout .outcomes[hidden] { display: none; }
+    .checkout .receipt { overflow-wrap: anywhere; font-size: 14px; padding: 14px 0; border-top: 1px solid #b8c8bb; }
+    .checkout :focus-visible { outline-color: var(--blue); }
+    .mascot-hero { position: absolute; top: 138px; right: 3%; width: 180px; text-align: center; text-decoration: none; }
+    .mascot-hero img { width: 180px; height: 225px; filter: drop-shadow(0 10px 4px #0004); }
+    .mascot-hero span { display: block; font-weight: bold; font-size: 14px; text-shadow: 0 2px 5px #000; }
+    .mascot-story { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 28px; margin: 32px 0; }
+    .mascot-story img { width: 150px; height: 188px; }
+    .mascot-story h3 { color: var(--gold); font-size: 28px; }
+    .mascot-story p { margin-bottom: 0; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+    @media (min-width: 801px) and (max-width: 1150px) {
+      .inner { width: 78%; padding-left: 32px; padding-right: 32px; }
+      header nav { display: none; }
+      h1 { font-size: 68px; }
+      .bib-layout { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 800px) {
+      .shell { margin-left: 0; padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
+      .inner { width: 100%; padding: 36px 40px 36px 20px; }
+      header .inner { padding: 14px 20px; }
+      header nav { display: none; }
+      h1 { font-size: 54px; max-width: 560px; }
+      h2 { font-size: 34px; }
+      .phase { padding: 8px 20px; font-size: 9px; }
+      .course-position { display: none; }
+      .mascot-hero { display: none; }
+      .mascot-story { grid-template-columns: 100px 1fr; gap: 16px; }
+      .mascot-story img { width: 100px; height: 125px; }
+      .mascot-story h3 { font-size: 24px; }
+      .mascot-story p { font-size: 14px; }
+      .checkout { padding: 20px; }
+      .checkout h2 { font-size: 26px; }
+      .demo-records li { align-items: start; flex-direction: column; }
+      .hero .inner { padding-top: 24px; padding-bottom: 32px; }
+      section:not(.hero) .inner { padding-top: 60px; padding-bottom: 60px; }
+      .brand { max-width: 220px; }
+      .hero .tamil { font-size: 15px; }
+      .hero-meta { grid-template-columns: 1fr; gap: 8px; margin-top: 16px; }
+      .hero-meta p { font-size: 14px; }
+      .hero-actions { gap: 16px; }
+      .clock { grid-template-columns: repeat(4, 38px); }
+      .clock strong { font-size: 24px; }
+      .flag { padding-left: 16px; padding-right: 24px; }
+      .track { inset: auto 0 0; width: 100%; height: calc(58px + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid #ffffff50; padding-bottom: env(safe-area-inset-bottom); }
+      .track::before { inset: 7px 0; border: 0; border-top: 1px solid #ffffff80; border-bottom: 1px solid #ffffff80; }
+      .track nav { flex-direction: row; padding: 0; gap: 0; }
+      .track a { font-size: 10px; min-height: 48px; }
+      .track .runner { display: none; }
+      .lanes, .bib-layout, .community-grid { grid-template-columns: 1fr; gap: 24px; }
+      .lanes { gap: 0; }
+      .lane { padding: 20px 12px; grid-template-columns: 20px 48px 1fr; gap: 12px; }
+      .distance { font-size: 60px; }
+      .route-strip { gap: 8px; }
+      .checkpoint { font-size: 13px; overflow-wrap: anywhere; }
+      .section-heading { gap: 12px; flex-wrap: wrap; }
+      .section-heading .marker { order: -1; width: 100%; }
+      .prize-total { font-size: 44px; }
+      .pledge blockquote { font-size: 21px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="course-scene" class="course-scene" aria-hidden="true"></canvas>
+  <div class="course-position" aria-hidden="true"><span>ON THE TRACK</span><strong id="course-marker">START</strong><span id="course-percent">0%</span></div>
+  <a class="skip" href="#start">Skip to main content</a>
+  <aside class="track" aria-label="Race page sections">
+    <nav aria-label="Distance markers">
+      <a href="#start" aria-label="Start: event overview"><svg class="runner" viewBox="0 0 24 28" aria-hidden="true"><circle cx="15" cy="4" r="2"/><path d="m11 9 5 2 3-2M15 11l-5 6 5 4 1 5M10 17l-4 6H2M11 9l-4 3H3"/></svg>START</a>
+      <a href="#lanes" aria-label="1K: race categories">1K</a><a href="#route" aria-label="2K: route">2K</a>
+      <a href="#registration" aria-label="3K: bib preview">3K</a><a href="#pledge" aria-label="4K: pledge">4K</a>
+      <a href="#prizes" aria-label="5K: prizes">5K</a><a href="#faq" aria-label="6K: frequently asked questions">6K</a>
+      <a href="#community" aria-label="7K: community">7K</a><a href="#contact" aria-label="Finish: contact">FINISH</a>
+    </nav>
+  </aside>
+  <div class="shell">
+    <p class="phase">LOCAL DEMO / SIMULATED PAYMENTS / NOT A RACE REGISTRATION</p>
+    <header><div class="inner">
+      <a class="brand" href="#start" data-copy="name"></a>
+      <nav aria-label="Main"><a href="#lanes">The race</a><a href="#route">Route</a><a href="#pledge">The cause</a><a href="#registration">Register</a></nav>
+      <span lang="ta" class="tamil" aria-label="Tamil name shown below">தமிழ்</span>
+    </div></header>
+    <main>
+      <section class="hero" id="start"><div class="inner">
+        <p class="eyebrow" data-copy="edition"></p>
+        <h1 data-copy="name"></h1>
+        <p class="tamil" lang="ta" data-copy="nameTamil"></p>
+        <p class="hero-copy"><strong data-copy="tagline"></strong> <span lang="ta" class="tamil" data-copy="taglineTamil"></span></p>
+        <div class="hero-meta"><p><strong data-copy="date"></strong><br>Start time to be announced</p><p data-copy="venue"></p></div>
+        <div class="hero-actions">
+          <a class="flag" href="#registration">Register</a>
+          <div><div class="clock" aria-label="Countdown unavailable until start time is confirmed"><div><strong>--</strong><small>DAYS</small></div><div><strong>--</strong><small>HOURS</small></div><div><strong>--</strong><small>MINS</small></div><div><strong>--</strong><small>SECS</small></div></div><p class="clock-note">Race clock awaiting start time</p></div>
+        </div>
+      </div><a class="mascot-hero" href="#pledge"><img src="mascot.svg" width="180" height="225" alt="Hope, a smiling relay baton waving with a sprout on its head"><span data-copy="mascotMessage"></span></a></section>
+      <section id="lanes"><div class="inner">
+        <div class="section-heading"><h2>Choose your lane</h2><span class="marker">01 / 1K</span></div>
+        <fieldset><legend>Walk or run. Find your distance.</legend><div class="lanes" id="lane-options"></div></fieldset>
+        <p class="muted" style="margin-top:20px">Registration dates and category inclusions to be announced.</p>
+      </div></section>
+      <section id="route"><div class="inner">
+        <div class="section-heading"><h2>Know the course</h2><span class="marker">02 / 2K</span></div>
+        <p>Route awaiting confirmation.</p><p class="muted">Schematic only. Checkpoint locations, distances and elevation are not yet available.</p>
+        <div class="route-strip" aria-label="Illustrative checkpoint types, not an approved route"><div class="checkpoint">Start<small>Assembly</small></div><div class="checkpoint">Water<small>Location TBD</small></div><div class="checkpoint">Turnaround<small>Location TBD</small></div><div class="checkpoint">Medical<small>Location TBD</small></div></div>
+      </div></section>
+      <section class="registration" id="registration"><div class="inner">
+        <div class="section-heading"><h2>Your name. Your bib.</h2><span class="marker">03 / 3K</span></div>
+        <div class="bib-layout"><form id="demo-form">
+          <p class="status">Real registration is not open. This checkout is a simulation only.</p>
+          <label class="field">Runner name (use a test name)<input id="runner-name" name="name" type="text" minlength="2" maxlength="120" required autocomplete="off" placeholder="Demo Runner" aria-describedby="preview-note"></label>
+          <label class="field">T-shirt size<select id="shirt-size" name="shirt_size" required><option value="">Choose size</option><option>XS</option><option>S</option><option>M</option><option>L</option><option>XL</option><option>XXL</option></select></label>
+          <p class="muted" id="preview-note">Test name, category, size and simulated payment status will be saved in the local demo database.</p>
+          <label class="demo-consent"><input id="demo-consent" type="checkbox" required><span>I understand this is a demo, not a real entry or payment.</span></label>
+          <button class="demo-button" id="demo-start" type="submit" disabled>Try demo checkout</button>
+          <p class="demo-note" id="demo-availability" role="status">Connecting to the local demo...</p>
+          <p class="demo-note" id="demo-feedback" role="status"></p>
+        </form><article class="bib" aria-label="Provisional race bib">
+          <div class="bib-band" data-copy="name"></div><div class="bib-content"><strong id="bib-category"></strong><div class="bib-number" id="bib-number">XXXX</div><div class="bib-name" id="bib-name">YOUR NAME</div><p id="bib-shirt">T-shirt: Not selected</p><small id="bib-validity">PROVISIONAL / NOT VALID FOR ENTRY</small><small data-copy="date"></small></div>
+        </article></div>
+        <div class="demo-records" id="demo-records" hidden><h3>Your demo entries</h3><p class="demo-note">Saved for this browser session. No money is collected.</p><ol id="demo-history"></ol><button class="demo-button secondary" type="button" id="demo-clear">Clear my demo entries</button></div>
+      </div></section>
+      <section class="pledge" id="pledge"><div class="inner">
+        <div class="section-heading"><h2>The pledge lap</h2><span class="marker">04 / 4K</span></div>
+        <div class="mascot-story"><img src="mascot.svg" width="150" height="188" loading="lazy" alt="Hope, the drug-free community relay-baton mascot"><div><h3 data-copy="mascotName"></h3><p data-copy="mascotDescription"></p></div></div>
+        <p class="eyebrow" data-copy="tagline"></p><blockquote data-copy="pledge"></blockquote>
+        <div class="pledge-summary"><strong>Pledge count: awaiting launch</strong><span class="muted">Open to everyone. No race entry required.</span></div>
+      </div></section>
+      <section id="prizes"><div class="inner">
+        <div class="section-heading"><h2>Something to run for</h2><span class="marker">05 / 5K</span></div>
+        <p class="prize-total" data-copy="prize"></p><p>Total prize pool. Category and award details soon.</p>
+        <div class="podium" aria-label="Illustrative podium; award allocations not announced"><div><strong>02</strong><small>Details soon</small></div><div><strong>01</strong><small>Details soon</small></div><div><strong>03</strong><small>Details soon</small></div></div>
+      </div></section>
+      <section id="faq"><div class="inner">
+        <div class="section-heading"><h2>Before the start</h2><span class="marker">06 / 6K</span></div>
+        <details><summary>When and where is the event?</summary><p data-copy="date"></p><p data-copy="venue"></p><p>Start and reporting times are to be announced.</p></details>
+        <details><summary>What is the entry fee, and can children join?</summary><p>Category fees, minimum ages and guardian requirements will be published before registration opens.</p></details>
+        <details><summary>What is included with registration?</summary><p>Inclusions and bib collection arrangements are awaiting organiser confirmation.</p></details>
+        <details><summary>What if payment succeeds but my bib is not ready?</summary><p>A bib is issued only after server confirmation. The registration page will show a pending state while payment is being confirmed.</p></details>
+        <details><summary>Can I cancel or change my category?</summary><p>Cancellation, refund and category-change policies are under review and will be available before registration opens.</p></details>
+      </div></section>
+      <section id="community"><div class="inner">
+        <div class="section-heading"><h2>Beyond the finish</h2><span class="marker">07 / 7K</span></div>
+        <div class="community-grid"><div><h3>Race-day gallery</h3><p class="muted">Photos after the event.</p></div><div><h3>Community updates</h3><p>Instagram: <span data-copy="instagram"></span></p></div></div>
+      </div></section>
+      <section id="contact"><div class="inner">
+        <div class="section-heading"><h2>See you at the start</h2><span class="marker">FINISH</span></div>
+        <h3>Venue</h3><p data-copy="venue"></p><h3>Organiser contact</h3><p class="muted">Legal name, phone, email and correspondence address to be confirmed.</p>
+      </div></section>
+    </main>
+    <footer><div class="inner">
+      <p><strong data-copy="name"></strong></p>
+      <div class="footer-links"><a href="#about">About</a><a href="#contact">Contact</a><a href="#lanes">Pricing</a><a href="#terms">Terms</a><a href="#privacy">Privacy</a><a href="#refund">Cancellation / Refund</a></div>
+      <div class="legal-list">
+        <details id="about"><summary>About / draft outline</summary><p>Organiser identity, community purpose and event background will be reviewed before publication.</p></details>
+        <details id="terms"><summary>Terms / draft outline</summary><p>DRAFT - review before go-live. Eligibility, guardian consent, medical declaration, liability waiver and event changes require organiser review.</p></details>
+        <details id="privacy"><summary>Privacy / draft outline</summary><p>DRAFT - review before go-live. Registration data use, processors, retention, participant rights and DPDP consent will be stated in the full policy.</p></details>
+        <details id="refund"><summary>Cancellation and refund / draft outline</summary><p>DRAFT - review before go-live. Refund eligibility, request window and processing timelines in days are awaiting confirmation.</p></details>
+      </div>
+      <p class="muted" style="margin-top:24px"><a href="design.md">Design specification</a> / <a href="research.md">Research notes</a></p>
+    </div></footer>
+  </div>
+  <dialog id="demo-checkout" class="checkout" aria-labelledby="checkout-title" aria-describedby="checkout-disclaimer">
+    <header><img src="mascot.svg" width="44" height="55" alt=""><h2 id="checkout-title">Demo checkout</h2><button class="close" id="checkout-close" type="button" aria-label="Close checkout" title="Close checkout">&times;</button></header>
+    <p class="amount" id="checkout-amount"></p>
+    <p id="checkout-disclaimer">SIMULATION ONLY. No money will be charged. This is not the event entry fee.</p>
+    <p class="receipt" id="checkout-summary"></p>
+    <p id="checkout-status" role="status"></p>
+    <div class="outcomes" id="checkout-outcomes"><button class="demo-button" type="button" data-outcome="success">Simulate success</button><button class="demo-button secondary" type="button" data-outcome="failed">Simulate failure</button><button class="demo-button secondary" type="button" data-outcome="cancelled">Cancel demo payment</button></div>
+  </dialog>
+  <noscript><p>This preview needs JavaScript to display its event-copy fixture. Read the accompanying design specification for the complete layout.</p></noscript>
+  <script src="i18n/en.js"></script>
+  <script src="track-scene.js" defer></script>
+  <script src="demo-checkout.js" defer></script>
+  <script>
+    const copy = { ...window.wireframeCopy };
+    document.querySelectorAll('[data-copy]').forEach(element => {
+      element.textContent = copy[element.dataset.copy];
+    });
+    const laneOptions = document.getElementById('lane-options');
+    function renderLanes() {
+    laneOptions.replaceChildren();
+    copy.categories.forEach((category, index) => {
+      const label = document.createElement('label');
+      label.className = 'lane';
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'category';
+      input.value = category.id;
+      input.checked = index === 0;
+      const distance = document.createElement('span');
+      distance.className = 'distance';
+      distance.textContent = category.distance;
+      const unit = document.createElement('span');
+      unit.className = 'unit';
+      unit.textContent = category.unit;
+      distance.append(unit);
+      const info = document.createElement('span');
+      const title = document.createElement('strong');
+      title.textContent = category.label;
+      info.append(title);
+      ['Fee: To be announced', 'Slots: To be announced', 'Minimum age: To be announced'].forEach(text => {
+        const detail = document.createElement('small');
+        detail.textContent = text;
+        info.append(detail);
+      });
+      input.setAttribute('aria-label', category.label);
+      label.append(input, distance, info);
+      laneOptions.append(label);
+    });
+    }
+    renderLanes();
+    function updateBib() {
+      const selected = document.querySelector('input[name="category"]:checked');
+      const category = copy.categories.find(item => item.id === selected.value);
+      document.getElementById('bib-category').textContent = category.label;
+      document.getElementById('bib-name').textContent = document.getElementById('runner-name').value.trim() || 'YOUR NAME';
+      document.getElementById('bib-shirt').textContent = 'T-shirt: ' + (document.getElementById('shirt-size').value || 'Not selected');
+      document.querySelector('.bib-band').style.background = selected === laneOptions.querySelector('input') ? 'var(--track)' : 'var(--blue)';
+    }
+    laneOptions.addEventListener('change', updateBib);
+    document.getElementById('runner-name').addEventListener('input', updateBib);
+    document.getElementById('shirt-size').addEventListener('change', updateBib);
+    window.addEventListener('demo-event-loaded', event => {
+      Object.assign(copy, event.detail);
+      document.querySelectorAll('[data-copy]').forEach(element => {
+        element.textContent = copy[element.dataset.copy];
+      });
+      renderLanes();
+      updateBib();
+    });
+    document.querySelectorAll('.footer-links a').forEach(link => {
+      link.addEventListener('click', () => {
+        const target = document.querySelector(link.getAttribute('href'));
+        if (target instanceof HTMLDetailsElement) target.open = true;
+      });
+    });
+    updateBib();
+  </script>
+</body>
+</html>
