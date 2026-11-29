@@ -213,6 +213,16 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     def index():
         return FileResponse(ROOT / "docs/wireframe.html")
 
+    @application.get("/routes/{filename}")
+    def route_file(filename: str):
+        if filename not in {"3k.gpx", "3k.geojson", "7k.gpx", "7k.geojson"}:
+            raise HTTPException(404, "Route file not found.")
+        path = ROOT / filename
+        if not path.is_file():
+            raise HTTPException(404, "Route file not available.")
+        media_type = "application/gpx+xml" if path.suffix == ".gpx" else "application/geo+json"
+        return FileResponse(path, media_type=media_type, filename=filename)
+
     application.mount("/", StaticFiles(directory=ROOT / "docs"), name="preview")
     return application
 

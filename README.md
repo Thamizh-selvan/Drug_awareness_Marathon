@@ -19,7 +19,7 @@ Opening [the HTML](docs/wireframe.html) directly still displays the track and ma
 
 [render.yaml](render.yaml) defines one **free** Python 3.12.12 web service in Singapore. It serves the website and API together, with SQLite on ephemeral local storage. It does not provision a paid disk, external database or real payment gateway.
 
-1. Put this project in a GitHub, GitLab or Bitbucket repository that Render can access. Include `demo`, `docs`, `backend/app/config/event.yaml`, `render.yaml` and `.gitignore`. Never upload `.venv`, `.env`, database files or actual participant data. A private repository is suitable.
+1. Put this project in a GitHub, GitLab or Bitbucket repository that Render can access. Include `demo`, `docs`, `backend/app/config/event.yaml`, `render.yaml`, `.gitignore` and the four root-level route files linked below. Never upload `.venv`, `.env`, database files or actual participant data. A private repository is suitable.
 2. Sign in at <https://dashboard.render.com/> directly. Do not share account passwords or API keys in chat.
 3. Choose **New > Blueprint**, connect that repository and select its branch. Leave the service root at the repository root.
 4. Check that the preview contains only one web service with **Free** selected, then deploy. Automatic deployments are disabled; deploy later changes manually.
@@ -55,6 +55,19 @@ A random httpOnly, SameSite browser cookie scopes entry access. Its lifetime is 
 
 The browser shows the most recent 10 entries in its session. Repeated creation with the same request key is idempotent, and SQLite write transactions serialize simulated payment transitions. This is not a production slot-cap or webhook concurrency implementation.
 
+## Course Maps
+
+The **Know the course** section has separate 3K and 7K views. GeoJSON supplies the course lines, start/finish, kilometre points, water stations, distance and elevation gain. Selecting a race lane also selects its map; browsing maps does not change the registration form.
+
+- 3K: [GeoJSON](3k.geojson), [GPX](3k.gpx); supplied distance 3.00 km, elevation gain 30 m.
+- 7K: [GeoJSON](7k.geojson), [GPX](7k.gpx); supplied distance 7.00 km, elevation gain 63 m.
+
+The four original files remain at the repository root and are served byte-for-byte from `/routes/3k.geojson`, `/routes/3k.gpx`, `/routes/7k.geojson` and `/routes/7k.gpx`. No other project files are exposed by this endpoint. Include all four files when committing and deploying route updates.
+
+The map uses pinned Leaflet 1.9.4 from unpkg, with integrity checks, and attributed OpenStreetMap tiles. The fit control uses a pinned Lucide icon. Map JavaScript and tiles load as the section approaches the viewport. An internet connection is needed for the map assets; route details and downloads remain available if the map library fails. HTTP hosting is required for the interactive map; direct file preview provides download links only. Course metadata is displayed as supplied, not as certification of the route or a replacement for organiser instructions.
+
+After pushing an update, use **Manual Deploy > Deploy latest commit** on Render's `track-demo-preview` service. Automatic deploys are disabled. A redeploy clears the hosted demo SQLite data.
+
 ## Mascot
 
 **Hope** is an original smiling relay baton with a green sprout, running shoes and a welcoming wave. The message is "Pass hope forward": community care and drug-free living, without stigma. The editable original is [mascot.svg](docs/mascot.svg); its name and supporting copy live in [the i18n resource](docs/i18n/en.js). It appears beside the desktop start line, in the pledge section, and in the demo checkout.
@@ -65,7 +78,7 @@ The browser shows the most recent 10 entries in its session. Repeated creation w
 & .venv/Scripts/python.exe -m unittest demo.test_app -v
 ```
 
-Ten backend tests cover success/persistence/replay, failure and cancellation, concurrent duplicate creation, validation/server-owned amount, session isolation/cross-origin rejection, clearing local data/database download prevention, Render host/HTTPS-cookie checks, TLS termination, shared write throttling and the hosted storage cap. Dependencies are pinned to versions actually installed in the Python 3.12 environment. The installed Starlette test client emits a deprecation warning about httpx; tests currently pass.
+Eleven backend tests cover success/persistence/replay, failure and cancellation, concurrent duplicate creation, validation/server-owned amount, session isolation/cross-origin rejection, clearing local data/database download prevention, Render host/HTTPS-cookie checks, TLS termination, shared write throttling, the hosted storage cap and exact route downloads with a file allowlist. Dependencies are pinned to versions actually installed in the Python 3.12 environment. The installed Starlette test client emits a deprecation warning about httpx; tests currently pass.
 
 Browser checks executed against the local app: successful simulated payment, pending-checkout reuse, failure/cancellation without bibs, persistence after refresh and process restart, event hydration, image loading and horizontal overflow at 390px/1440px. These are simulator checks, **not Razorpay test-mode verification**.
 

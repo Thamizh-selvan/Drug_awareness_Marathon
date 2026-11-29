@@ -95,6 +95,19 @@ class CheckoutTests(unittest.TestCase):
             del hosted.headers["Origin"]
             self.assertEqual(hosted.post("/api/demo/registrations", json=self.payload()).status_code, 403)
 
+    def test_route_downloads_preserve_original_files(self):
+        root = Path(__file__).resolve().parents[1]
+        for category in ("3k", "7k"):
+            for extension, media_type in (("gpx", "application/gpx+xml"), ("geojson", "application/geo+json")):
+                filename = f"{category}.{extension}"
+                response = self.client.get(f"/routes/{filename}")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.content, (root / filename).read_bytes())
+                self.assertIn(media_type, response.headers["content-type"])
+                self.assertIn(filename, response.headers["content-disposition"])
+        for filename in ("demo.sqlite3", ".env", "app.py", "other.geojson", "%2E%2E%2Fdemo.sqlite3"):
+            self.assertEqual(self.client.get(f"/routes/{filename}").status_code, 404)
+
     def test_render_rejects_wildcard_hostname(self):
         with patch.dict("os.environ", {"RENDER_EXTERNAL_HOSTNAME": "*.onrender.com"}):
             with self.assertRaises(ValueError):
