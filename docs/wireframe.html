@@ -4,7 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>The Track | Design Wireframe</title>
+  <title>{{ heading }}{% if page != 'home' %} | {{ event.name_en }}{% endif %}</title>
+  <meta name="description" content="{{ event.name_en }}. {{ event.tagline_en }}. {{ event.venue }}">
+  <meta name="theme-color" content="#133c33">
+  <link rel="icon" href="/brand/favicon.ico">
+  <link rel="icon" type="image/png" sizes="32x32" href="/brand/logo-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/brand/logo-180.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="canonical" href="{{ origin }}/{% if page != 'home' %}{{ page }}{% endif %}">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ event.name_en }}">
+  <meta property="og:description" content="{{ event.tagline_en }} · {{ copy.date }}">
+  <meta property="og:image" content="{{ origin }}/brand/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="{{ organiser.logo_alt_en }} — {{ event.name_en }}">
+  <meta property="og:url" content="{{ origin }}/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ event.name_en }}">
+  <meta name="twitter:image" content="{{ origin }}/brand/og-image.png">
+  <script type="application/ld+json">{{ structured|tojson }}</script>
+  <script>window.publicEvent = {{ data|tojson }}; window.eventCopy = {{ copy|tojson }};</script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <style>
     :root { --track: #d7263d; --gold: #ffc20e; --ink: #1a1a1a; --blue: #1e3a8a; --green: #2e7d32; --paper: #faf7f0; --line: #d8d8d8; }
@@ -28,7 +48,33 @@
     .shell { margin-left: 64px; }
     .inner { width: 74%; max-width: 1050px; margin: 0; padding: 64px 64px 64px 48px; }
     header .inner { padding-top: 18px; padding-bottom: 18px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-    .brand { max-width: 230px; font-weight: bold; line-height: 1.25; text-decoration: none; }
+    .brand { max-width: 290px; display: flex; gap: 12px; align-items: center; font-weight: bold; line-height: 1.25; text-decoration: none; }
+    .association-logo { display: block; flex: 0 0 auto; object-fit: contain; border-radius: 50%; border: 3px solid white; background: white; }
+    .organiser-badge { display: flex; gap: 16px; align-items: center; max-width: 590px; margin-top: 28px; text-decoration: none; }
+    .organiser-badge small, .organiser-badge strong { display: block; }
+    .organiser-badge small { font-size: 12px; color: #d4e0da; }
+    .organiser-badge strong { font-size: 17px; line-height: 1.4; }
+    .language-button { background: transparent; color: white; border: 1px solid #b5c8be; padding: 8px; min-height: 44px; border-radius: 4px; }
+    .association-intro { display: flex; align-items: center; gap: 32px; margin: 28px 0; }
+    .contact-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .contact-card { border: 1px solid #a1b6ac; border-radius: 4px; padding: 20px; background: #102b23; min-width: 0; overflow-wrap: anywhere; }
+    .contact-card h3 { font-size: 20px; margin-bottom: 8px; }
+    .contact-card .tamil { font-size: 16px; }
+    .contact-actions { display: flex; gap: 16px; flex-wrap: wrap; }
+    .contact-actions a { display: inline-flex; min-height: 44px; align-items: center; color: var(--gold); }
+    .contact-extra { margin-top: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .compact-contacts { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+    .compact-contacts a { display: inline-flex; align-items: center; min-height: 44px; }
+    .footer-brand { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+    .footer-brand p { margin: 0; }
+    footer p > a { display: inline-flex; align-items: center; min-height: 44px; }
+    .subpage .course-position { display: none; }
+    .subpage main > section, .subpage .track { display: none; }
+    .subpage .shell { margin-left: 0; }
+    .subpage main > section.active-page { display: block; }
+    body[data-page="home"] #association, body[data-page="home"] #legal { display: none; }
+    .subpage .inner { width: 100%; max-width: 1180px; margin: auto; }
+    #contact .inner { width: 95%; max-width: 1280px; }
     nav { display: flex; align-items: center; gap: 24px; }
     nav a { display: inline-flex; align-items: center; min-height: 44px; }
     .phase { margin: 0; padding: 8px 48px; font-size: 10px; color: #c1d4cc; }
@@ -94,6 +140,9 @@
     .route-points li { display: flex; align-items: baseline; gap: 10px; overflow-wrap: anywhere; }
     .route-point-key { flex: 0 0 28px; height: 28px; display: inline-grid; place-items: center; background: #102b23; border: 1px solid #a3b5ac; border-radius: 50%; font: bold 12px/1 monospace; }
     .route-status { min-height: 24px; font-size: 14px; margin: 12px 0; }
+    .route-profile { margin: 20px 0; padding: 12px; background: #f4f8f5; color: #172d26; border-radius: 4px; }
+    .route-profile:empty { display: none; }
+    .route-profile svg { width: 100%; height: 180px; display: block; }
     .registration { background: transparent; }
     .bib-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
     .field { display: block; margin-bottom: 18px; }
@@ -160,6 +209,11 @@
       .bib-layout { grid-template-columns: 1fr; }
     }
     @media (max-width: 800px) {
+      .brand { max-width: 240px; font-size: 14px; }
+      .contact-grid, .contact-extra { grid-template-columns: 1fr; }
+      #contact .inner { width: 100%; }
+      .association-intro { align-items: start; flex-direction: column; gap: 20px; }
+      .organiser-badge strong { font-size: 15px; }
       .shell { margin-left: 0; padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
       .inner { width: 100%; padding: 36px 40px 36px 20px; }
       header .inner { padding: 14px 20px; }
@@ -209,10 +263,10 @@
     }
   </style>
 </head>
-<body>
+<body data-page="{{ page }}" class="{% if page != 'home' %}subpage{% endif %}">
   <canvas id="course-scene" class="course-scene" aria-hidden="true"></canvas>
   <div class="course-position" aria-hidden="true"><span>ON THE TRACK</span><strong id="course-marker">START</strong><span id="course-percent">0%</span></div>
-  <a class="skip" href="#start">Skip to main content</a>
+  <a class="skip" href="#main-content">Skip to main content</a>
   <aside class="track" aria-label="Race page sections">
     <nav aria-label="Distance markers">
       <a href="#start" aria-label="Start: event overview"><svg class="runner" viewBox="0 0 24 28" aria-hidden="true"><circle cx="15" cy="4" r="2"/><path d="m11 9 5 2 3-2M15 11l-5 6 5 4 1 5M10 17l-4 6H2M11 9l-4 3H3"/></svg>START</a>
@@ -223,23 +277,24 @@
     </nav>
   </aside>
   <div class="shell">
-    <p class="phase">LOCAL DEMO / SIMULATED PAYMENTS / NOT A RACE REGISTRATION</p>
+    <p class="phase">DEMO / SIMULATED PAYMENTS / NOT A RACE REGISTRATION</p>
     <header><div class="inner">
-      <a class="brand" href="#start" data-copy="name"></a>
-      <nav aria-label="Main"><a href="#lanes">The race</a><a href="#route">Route</a><a href="#pledge">The cause</a><a href="#registration">Register</a></nav>
-      <span lang="ta" class="tamil" aria-label="Tamil name shown below">தமிழ்</span>
+      <a class="brand" href="/"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="40px" width="40" height="40" alt="{{ organiser.logo_alt_en }}"><span data-copy="name">{{ event.name_en }}</span></a>
+      <nav aria-label="Main"><a href="/#lanes">The race</a><a href="/#route">Routes</a><a href="/about">About</a><a href="/contact">Contact</a></nav>
+      <button class="language-button tamil" id="language-toggle" type="button" lang="ta" title="Switch event and organiser text to Tamil">தமிழ்</button>
     </div></header>
-    <main>
+    <main id="main-content">
       <section class="hero" id="start"><div class="inner">
-        <p class="eyebrow" data-copy="edition"></p>
-        <h1 data-copy="name"></h1>
-        <p class="tamil" lang="ta" data-copy="nameTamil"></p>
-        <p class="hero-copy"><strong data-copy="tagline"></strong> <span lang="ta" class="tamil" data-copy="taglineTamil"></span></p>
-        <div class="hero-meta"><p><strong data-copy="date"></strong><br>Start time to be announced</p><p data-copy="venue"></p></div>
+        <p class="eyebrow" data-copy="edition">{{ copy.edition }}</p>
+        <h1 data-copy="name">{{ event.name_en }}</h1>
+        <p class="tamil" lang="ta" data-copy="nameTamil">{{ event.name_ta }}</p>
+        <p class="hero-copy"><strong data-copy="tagline">{{ event.tagline_en }}</strong> <span lang="ta" class="tamil" data-copy="taglineTamil">{{ event.tagline_ta }}</span></p>
+        <div class="hero-meta"><p><strong data-copy="date">{{ copy.date }}</strong><br>Start time to be announced</p><p data-copy="venue">{{ event.venue }}</p></div>
         <div class="hero-actions">
           <a class="flag" href="#registration">Register</a>
           <div><div class="clock" aria-label="Countdown unavailable until start time is confirmed"><div><strong>--</strong><small>DAYS</small></div><div><strong>--</strong><small>HOURS</small></div><div><strong>--</strong><small>MINS</small></div><div><strong>--</strong><small>SECS</small></div></div><p class="clock-note">Race clock awaiting start time</p></div>
         </div>
+        <a class="organiser-badge" href="/about"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="64px" width="64" height="64" alt="{{ organiser.logo_alt_en }}"><span><small data-org="label">{{ organiser.label_en }}</small><strong data-org="name">{{ organiser.name_en }}</strong></span></a>
       </div><a class="mascot-hero" href="#pledge"><img src="mascot.svg" width="180" height="225" alt="Hope, a smiling relay baton waving with a sprout on its head"><span data-copy="mascotMessage"></span></a></section>
       <section id="lanes"><div class="inner">
         <div class="section-heading"><h2>Choose your lane</h2><span class="marker">01 / 1K</span></div>
@@ -257,7 +312,8 @@
         </div>
         <div id="route-map" class="route-map" role="region" aria-label="Course map" aria-describedby="route-map-status"></div>
         <p id="route-map-status" class="route-status" role="status">Loading course map...</p>
-        <div class="route-summary" aria-live="polite"><h3 id="route-title">3K course</h3><dl class="route-metrics"><div><dt>Distance</dt><dd id="route-distance">--</dd></div><div><dt>Elevation gain</dt><dd id="route-elevation">--</dd></div></dl></div>
+        <div class="route-summary" aria-live="polite"><h3 id="route-title">3K course</h3><dl class="route-metrics"><div><dt>Distance</dt><dd id="route-distance">--</dd></div><div><dt>Elevation gain</dt><dd id="route-elevation">--</dd></div><div><dt>Direction</dt><dd id="route-direction">--</dd></div></dl></div>
+        <figure id="route-profile" class="route-profile" aria-label="Course elevation profile"></figure>
         <div class="route-downloads"><a id="route-gpx" href="/routes/3k.gpx" download>Download 3K GPX</a><a id="route-geojson" href="/routes/3k.geojson" download>Download 3K GeoJSON</a></div>
         <h3>Course checkpoints</h3><ul id="route-points" class="route-points"></ul>
         <p class="muted demo-note">Distances, elevation and checkpoints are from the supplied route files. Follow the organiser's final race-day directions.</p>
@@ -266,6 +322,7 @@
         <div class="section-heading"><h2>Your name. Your bib.</h2><span class="marker">03 / 3K</span></div>
         <div class="bib-layout"><form id="demo-form">
           <p class="status">Real registration is not open. This checkout is a simulation only.</p>
+          <div class="compact-contacts demo-note" aria-label="Registration enquiries">{% for contact in contacts %}<a href="tel:{{ contact.phone }}">{{ contact.name_en }} · {{ contact.display_phone }}</a>{% endfor %}</div>
           <label class="field">Runner name (use a test name)<input id="runner-name" name="name" type="text" minlength="2" maxlength="120" required autocomplete="off" placeholder="Demo Runner" aria-describedby="preview-note"></label>
           <label class="field">T-shirt size<select id="shirt-size" name="shirt_size" required><option value="">Choose size</option><option>XS</option><option>S</option><option>M</option><option>L</option><option>XL</option><option>XXL</option></select></label>
           <p class="muted" id="preview-note">Test name, category, size and simulated payment status will be saved in the local demo database.</p>
@@ -296,25 +353,36 @@
         <details><summary>What is included with registration?</summary><p>Inclusions and bib collection arrangements are awaiting organiser confirmation.</p></details>
         <details><summary>What if payment succeeds but my bib is not ready?</summary><p>A bib is issued only after server confirmation. The registration page will show a pending state while payment is being confirmed.</p></details>
         <details><summary>Can I cancel or change my category?</summary><p>Cancellation, refund and category-change policies are under review and will be available before registration opens.</p></details>
+        <details><summary>Who do I contact?</summary><div class="compact-contacts">{% for contact in contacts %}<a href="tel:{{ contact.phone }}">{{ contact.name_en }} / <span lang="ta">{{ contact.name_ta }}</span> · {{ contact.display_phone }}</a>{% endfor %}</div></details>
       </div></section>
       <section id="community"><div class="inner">
         <div class="section-heading"><h2>Beyond the finish</h2><span class="marker">07 / 7K</span></div>
         <div class="community-grid"><div><h3>Race-day gallery</h3><p class="muted">Photos after the event.</p></div><div><h3>Community updates</h3><p>Instagram: <span data-copy="instagram"></span></p></div></div>
       </div></section>
-      <section id="contact"><div class="inner">
-        <div class="section-heading"><h2>See you at the start</h2><span class="marker">FINISH</span></div>
-        <h3>Venue</h3><p data-copy="venue"></p><h3>Organiser contact</h3><p class="muted">Legal name, phone, email and correspondence address to be confirmed.</p>
+      <section id="contact" class="{% if page == 'contact' %}active-page{% endif %}"><div class="inner">
+        <div class="section-heading"><h2>Contact the team</h2><span class="marker">CONTACT</span></div>
+        <p data-org="name">{{ organiser.name_en }}</p>
+        <div class="contact-grid">{% for contact in contacts %}<article class="contact-card"><h3>{{ contact.name_en }} <span class="tamil" lang="ta">{{ contact.name_ta }}</span></h3><p>{{ contact.display_phone }}</p><div class="contact-actions"><a href="tel:{{ contact.phone }}" aria-label="Call {{ contact.name_en }}">Call</a><a href="https://wa.me/{{ contact.phone[1:] }}?text={{ ('Hi, I have a question about ' ~ event.name_en)|urlencode }}" aria-label="WhatsApp {{ contact.name_en }}">WhatsApp</a></div></article>{% endfor %}</div>
+        <div class="contact-extra"><article class="contact-card"><h3>Instagram</h3><a href="{{ organiser.instagram_url }}" rel="noopener noreferrer">{{ organiser.instagram_label }}</a></article><article class="contact-card"><h3>Venue</h3><p>{{ event.venue }}</p><a href="https://www.openstreetmap.org/?mlat={{ event.venue_geo.lat }}&mlon={{ event.venue_geo.lng }}#map=17/{{ event.venue_geo.lat }}/{{ event.venue_geo.lng }}">View venue on OpenStreetMap</a></article></div>
+        {% if event.contact.email != 'TBD' %}<p><a href="mailto:{{ event.contact.email }}">Email {{ organiser.name_en }}: {{ event.contact.email }}</a></p>{% endif %}
+        {% if event.contact.address != 'TBD' %}<p>{{ event.contact.address }}</p>{% endif %}
+        <p class="demo-note">Organiser / merchant: {{ organiser.legal_name }}. Legal entity verification pending.</p>
       </div></section>
+      <section id="association" class="{% if page == 'about' %}active-page{% endif %}"><div class="inner"><h1>About the association</h1><div class="association-intro"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="160px" loading="lazy" width="160" height="160" alt="{{ organiser.logo_alt_en }}"><div><h2 data-org="name">{{ organiser.name_en }}</h2><p class="tamil" lang="ta">{{ organiser.name_ta }}</p><p>{{ organiser.affiliate }}</p><a href="{{ organiser.instagram_url }}">{{ organiser.instagram_label }}</a></div></div><p class="status">Association profile pending: the organisers will provide their approved introduction here.</p></div></section>
+      <section id="legal" class="{% if page in ['terms', 'privacy', 'refund', 'pricing'] %}active-page{% endif %}"><div class="inner"><h1>{{ heading }}</h1><p>Organiser / merchant: <strong>{{ organiser.legal_name }}</strong></p><p class="status">Draft information. Real registration and payments are not open.</p>{% if page == 'pricing' %}<p>Category fees and inclusions will be published before registration opens. The simulator's sample amount is not an event fee.</p>{% elif page == 'privacy' %}<p>The demo stores a test name, category, shirt size and simulated payment outcome. Do not enter real participant or payment information. Use “Clear my demo entries” to remove your session's records. The full participant privacy policy is awaiting organiser review.</p>{% elif page == 'refund' %}<p>No real payment is collected by the demo. Refund eligibility, request windows and processing times for the event are awaiting organiser confirmation.</p>{% else %}<p>Eligibility, guardian consent, medical declarations, liability terms and event changes require organiser review before registration opens.</p>{% endif %}<div class="compact-contacts">{% for contact in contacts %}<a href="tel:{{ contact.phone }}">{{ contact.name_en }} · {{ contact.display_phone }}</a>{% endfor %}</div></div></section>
     </main>
     <footer><div class="inner">
-      <p><strong data-copy="name"></strong></p>
-      <div class="footer-links"><a href="#about">About</a><a href="#contact">Contact</a><a href="#lanes">Pricing</a><a href="#terms">Terms</a><a href="#privacy">Privacy</a><a href="#refund">Cancellation / Refund</a></div>
-      <div class="legal-list">
+      <div class="footer-brand"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="64px" width="64" height="64" loading="lazy" alt="{{ organiser.logo_alt_en }}"><p><strong data-org="name">{{ organiser.name_en }}</strong><br><span data-copy="name">{{ event.name_en }}</span></p></div>
+      <div class="compact-contacts">{% for contact in contacts %}<a href="tel:{{ contact.phone }}">{{ contact.name_en }} · {{ contact.display_phone }}</a>{% endfor %}</div>
+      <p><a href="{{ organiser.instagram_url }}">{{ organiser.instagram_label }} · Instagram</a></p>
+      <div class="footer-links"><a href="/about">About</a><a href="/contact">Contact</a><a href="/pricing">Pricing</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund">Cancellation / Refund</a></div>
+      <div class="legal-list" hidden>
         <details id="about"><summary>About / draft outline</summary><p>Organiser identity, community purpose and event background will be reviewed before publication.</p></details>
         <details id="terms"><summary>Terms / draft outline</summary><p>DRAFT - review before go-live. Eligibility, guardian consent, medical declaration, liability waiver and event changes require organiser review.</p></details>
         <details id="privacy"><summary>Privacy / draft outline</summary><p>DRAFT - review before go-live. Registration data use, processors, retention, participant rights and DPDP consent will be stated in the full policy.</p></details>
         <details id="refund"><summary>Cancellation and refund / draft outline</summary><p>DRAFT - review before go-live. Refund eligibility, request window and processing timelines in days are awaiting confirmation.</p></details>
       </div>
+      <p>© {{ event.date[:4] }} {{ organiser.name_en }}</p>
       <p class="muted" style="margin-top:24px"><a href="design.md">Design specification</a> / <a href="research.md">Research notes</a></p>
     </div></footer>
   </div>
@@ -328,7 +396,10 @@
   </dialog>
   <noscript><p>This preview needs JavaScript to display its event-copy fixture. Read the accompanying design specification for the complete layout.</p></noscript>
   <script src="i18n/en.js"></script>
+  <script src="i18n/ta.js"></script>
+  <script src="site-content.js" defer></script>
   <script src="track-scene.js" defer></script>
+  <script src="route-profile.js" defer></script>
   <script src="route-map.js" defer></script>
   <script src="demo-checkout.js" defer></script>
   <script>
@@ -390,7 +461,9 @@
     });
     document.querySelectorAll('.footer-links a').forEach(link => {
       link.addEventListener('click', () => {
-        const target = document.querySelector(link.getAttribute('href'));
+        const href = link.getAttribute('href');
+        if (!href.startsWith('#')) return;
+        const target = document.querySelector(href);
         if (target instanceof HTMLDetailsElement) target.open = true;
       });
     });

@@ -1,4 +1,4 @@
-# Continuous Track Demo
+# Attur Run for Hope Demo
 
 A local design prototype with an original relay-baton mascot, SQLite-backed demo entries, and a **simulated payment gateway**. It does not call Razorpay, charge money, reserve race slots or issue valid race bibs. Use fictional names only.
 
@@ -13,13 +13,13 @@ uv pip install --python .venv/Scripts/python.exe -r demo/requirements.txt
 
 Open **http://127.0.0.1:8787**. If the port is already occupied, choose another port in the server command and open that address. Keep the local server bound to loopback. For a disposable public testing site, use the Render setup below; this is not a production registration service.
 
-Opening [the HTML](docs/wireframe.html) directly still displays the track and mascot, but payment actions require the local server. Restart the server after editing [event config](backend/app/config/event.yaml).
+The [HTML template](docs/wireframe.html) is now server-rendered with Jinja2; open it through the local server, not directly as a file. Restart the server after editing [event config](backend/app/config/event.yaml).
 
 ## Render Free Preview
 
 [render.yaml](render.yaml) defines one **free** Python 3.12.12 web service in Singapore. It serves the website and API together, with SQLite on ephemeral local storage. It does not provision a paid disk, external database or real payment gateway.
 
-1. Put this project in a GitHub, GitLab or Bitbucket repository that Render can access. Include `demo`, `docs`, `backend/app/config/event.yaml`, `render.yaml`, `.gitignore` and the four root-level route files linked below. Never upload `.venv`, `.env`, database files or actual participant data. A private repository is suitable.
+1. Put this project in a GitHub, GitLab or Bitbucket repository that Render can access. Include `demo`, `docs`, `backend/app/config`, `frontend/public`, `render.yaml` and `.gitignore`. The generated public brand and route assets are required at startup. Never upload `.venv`, `.env`, database files or actual participant data. A private repository is suitable.
 2. Sign in at <https://dashboard.render.com/> directly. Do not share account passwords or API keys in chat.
 3. Choose **New > Blueprint**, connect that repository and select its branch. Leave the service root at the repository root.
 4. Check that the preview contains only one web service with **Free** selected, then deploy. Automatic deployments are disabled; deploy later changes manually.
@@ -43,7 +43,30 @@ Local tests cover Render-style request handling. A live deployment and public UR
 4. Success produces a visibly prefixed `DEMO-` bib. Failure/cancellation never produces a bib. Every result remains labelled as a simulation.
 5. Close/reopen a pending checkout, or use **Resume demo** in the saved-entry list. Reload to see persistence. Completed simulations cannot be changed; start another demo to try a different outcome.
 
-The sample INR 250 amount is under `demo.amount_paise` in YAML. It is **not** an event entry fee; real category fees remain TBD. Client-supplied amounts are rejected. Event facts are read from YAML via `/api/event`; the i18n file remains a fallback for file-based preview only.
+The sample INR 250 amount is under `demo.amount_paise` in YAML. It is **not** an event entry fee; real category fees remain TBD. Client-supplied amounts are rejected. Event facts are read from validated YAML and supplied to the server-rendered page and `/api/event`; the browser's branding translations use that same config.
+
+## Branding And Content
+
+[Event config](backend/app/config/event.yaml) owns event names, organiser identity, bilingual logo alternatives, named contacts, Instagram links and route configuration. [Pydantic models](backend/app/config/models.py) validate phone/display-number agreement, URLs, coordinates, water-station distances and required local asset paths before startup. Kalpaganur remains in the venue and affiliate addresses.
+
+Public views: `/`, `/about`, `/contact`, `/terms`, `/privacy`, `/refund` and `/pricing`. Policies and association history remain explicitly marked drafts. Named contact links use `tel:` and WhatsApp with the configured event name. The language control translates event/organiser branding, not the whole interface.
+
+The supplied `inputs` package had misleading filenames, including binary images named as route/config files. Originals were preserved. [Asset builder](scripts/build-public-assets.py) maps those originals by their verified contents, copies logo bytes unchanged, updates public GPX metadata, and generates the manifest and 1200x630 social image:
+
+```powershell
+& .venv/Scripts/python.exe scripts/build-public-assets.py
+```
+
+Rebuilding requires the original local input package; Render serves the already-generated `frontend/public` files and does not need that package. Rebuild after changing event branding, then include the generated assets in the next deployment. The source logo is not recoloured or filtered.
+
+### Verify Before Publishing
+
+- Confirm Tamil event/association wording and logo alternatives.
+- Confirm Instagram: configured `adhithakarikaln_aura`; the poster spells `adhithakarikalan_aura`.
+- Confirm school-ground venue coordinates and course start/finish locations with the organiser.
+- Confirm the association's legal name against Razorpay KYC before any real payment integration.
+- Supply the start time, real fees, registration dates, inclusions and approved legal policies.
+- TODO: supply an updated `assets/poster.jpg`. The old event-title poster is not displayed.
 
 ## Local Data
 
@@ -57,16 +80,18 @@ The browser shows the most recent 10 entries in its session. Repeated creation w
 
 ## Course Maps
 
-The **Know the course** section has separate 3K and 7K views. GeoJSON supplies the course lines, start/finish, kilometre points, water stations, distance and elevation gain. Selecting a race lane also selects its map; browsing maps does not change the registration form.
+The **Know the course** section highlights the selected 3K or 7K route and shows the other route faintly. GeoJSON supplies the course lines, start/finish, kilometre points, water stations, distance and elevation gain. Elevation strips use the supplied track heights and Leaflet distance calculations, with configured water-station markers. Selecting a race lane also selects its map; browsing maps does not change the registration form.
 
 - 3K: [GeoJSON](3k.geojson), [GPX](3k.gpx); supplied distance 3.00 km, elevation gain 30 m.
 - 7K: [GeoJSON](7k.geojson), [GPX](7k.gpx); supplied distance 7.00 km, elevation gain 63 m.
 
-The four original files remain at the repository root and are served byte-for-byte from `/routes/3k.geojson`, `/routes/3k.gpx`, `/routes/7k.geojson` and `/routes/7k.gpx`. No other project files are exposed by this endpoint. Include all four files when committing and deploying route updates.
+Root route files remain available; GPX creator/event-name metadata now uses the new brand without changing coordinates. The download endpoint serves the four allowlisted files from `frontend/public/routes` at `/routes/3k.geojson`, `/routes/3k.gpx`, `/routes/7k.geojson` and `/routes/7k.gpx`. No other project files are exposed by this endpoint.
 
-The map uses pinned Leaflet 1.9.4 from unpkg, with integrity checks, and attributed OpenStreetMap tiles. The fit control uses a pinned Lucide icon. Map JavaScript and tiles load as the section approaches the viewport. An internet connection is needed for the map assets; route details and downloads remain available if the map library fails. HTTP hosting is required for the interactive map; direct file preview provides download links only. Course metadata is displayed as supplied, not as certification of the route or a replacement for organiser instructions.
+The map uses pinned Leaflet 1.9.4 from unpkg, with integrity checks, and attributed OpenStreetMap tiles. The fit control uses a pinned Lucide icon. Map JavaScript and tiles load as the section approaches the viewport. An internet connection is needed for the map assets; route details and downloads remain available if the map library fails. HTTP hosting is required. Course metadata is displayed as supplied, not as certification of the route or a replacement for organiser instructions.
 
 After pushing an update, use **Manual Deploy > Deploy latest commit** on Render's `track-demo-preview` service. Automatic deploys are disabled. A redeploy clears the hosted demo SQLite data.
+
+OpenStreetMap requires browser tile requests to include an accurate Referer. The app uses `Referrer-Policy: strict-origin-when-cross-origin`, which sends only the site origin to cross-site tile servers, not the page path or query. Do not replace it with `no-referrer`: that violates the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) and can produce blocked map images. Normal browser tile caching remains enabled.
 
 ## Mascot
 
@@ -75,12 +100,21 @@ After pushing an update, use **Manual Deploy > Deploy latest commit** on Render'
 ## Verification
 
 ```powershell
-& .venv/Scripts/python.exe -m unittest demo.test_app -v
+& .venv/Scripts/python.exe -m pytest demo/test_app.py -q
+npm ci
+npx playwright install chromium
+npm test
+npm run build
+npm run test:e2e
 ```
 
-Eleven backend tests cover success/persistence/replay, failure and cancellation, concurrent duplicate creation, validation/server-owned amount, session isolation/cross-origin rejection, clearing local data/database download prevention, Render host/HTTPS-cookie checks, TLS termination, shared write throttling, the hosted storage cap and exact route downloads with a file allowlist. Dependencies are pinned to versions actually installed in the Python 3.12 environment. The installed Starlette test client emits a deprecation warning about httpx; tests currently pass.
+Start the local server before Playwright. Set `PREVIEW_URL` to test a different local port. `npm run build` checks static JavaScript syntax; this server-rendered prototype has no Vite bundle or frontend compilation step.
 
-Browser checks executed against the local app: successful simulated payment, pending-checkout reuse, failure/cancellation without bibs, persistence after refresh and process restart, event hydration, image loading and horizontal overflow at 390px/1440px. These are simulator checks, **not Razorpay test-mode verification**.
+Fourteen backend tests cover simulator transactions and ownership, hosting safeguards, exact allowlisted downloads, referrer policy, public config and asset validation. Two Vitest checks cover profile rendering and missing elevations. Three Playwright tests cover public-page branding/old-name regression, contacts and language alternatives, simulated checkout persistence, route comparison and horizontal overflow at 390px/1440px. These are simulator checks, **not Razorpay test-mode verification**.
+
+Playwright saves header, hero, footer, contact, both routes and elevation captures under `artifacts/rebrand/390` and `artifacts/rebrand/1440`. Long route-section snapshots hide the fixed navigation overlay for readability. Artifacts are git-ignored. No confirmed e-bib screenshot is supplied: real confirmation/PDF generation is not implemented.
+
+Local homepage Lighthouse 12.6.1 results: mobile **99 performance / 100 accessibility**, desktop **100 / 100**, and mobile CLS **0**. JSON reports are in `artifacts/rebrand`. These are local measurements, not guarantees for Render or third-party tile delivery. Lighthouse was used temporarily, then removed from project dependencies because its transitive audit chain had unresolved advisories.
 
 ## Scope
 

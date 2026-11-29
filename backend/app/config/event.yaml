@@ -1,6 +1,6 @@
 event:
-  name_en: "Kalpaganur Run for Hope"
-  name_ta: "கல்பகனூர் நம்பிக்கை ஓட்டம்"
+  name_en: "Attur Run for Hope"
+  name_ta: "ஆத்தூர் நம்பிக்கை ஓட்டம்" # VERIFY: Tamil wording
   tagline_en: "Fight Against Drugs"
   tagline_ta: "போதைக்கு எதிரான ஓட்டம்"
   edition: "Drug Awareness Marathon 2026"
@@ -8,11 +8,11 @@ event:
   start_time: "TBD"
   timezone: "Asia/Kolkata"
   venue: "Govt. Higher Secondary School Ground, Kalpaganur, Attur Tk, Salem Dt 636109"
-  venue_geo: { lat: TBD, lng: TBD }
-  instagram: "adhithakarikalan_aura"
+  venue_geo: { lat: 11.640968, lng: 78.542275 } # VERIFY: assumed school ground
+  instagram: "adhithakarikaln_aura" # VERIFY: poster spells adhithakarikalan_aura
   total_prize_inr: 100000
   prize_breakdown: TBD
-  organiser_legal_name: TBD
+  organiser_legal_name: "Attur Aditha Karikalan Sports Association" # VERIFY: Razorpay KYC entity
   contact: { phone: TBD, email: TBD, address: TBD }
 categories:
   - id: "3k"
@@ -35,3 +35,48 @@ registration:
 demo:
   amount_paise: 25000
   currency: INR
+organiser:
+  label_en: "Organised & coordinated by"
+  label_ta: "ஏற்பாடு மற்றும் ஒருங்கிணைப்பு"
+  name_en: "Attur Aditha Karikalan Sports Association"
+  name_ta: "ஆத்தூர் ஆதித்த கரிகாலன் விளையாட்டுச் சங்கம்" # VERIFY: Tamil wording
+  short_name: "Attur Run for Hope"
+  affiliate: "Aditha Karikalan Martial Arts, Periyasamy Kovil, Kalpaganur, Attur"
+  legal_name: "Attur Aditha Karikalan Sports Association" # VERIFY: must match Razorpay KYC
+  logo: "/brand/association-logo.png"
+  logo_alt_en: "Attur Aditha Karikalan Sports Association logo"
+  logo_alt_ta: "ஆத்தூர் ஆதித்த கரிகாலன் விளையாட்டுச் சங்கத்தின் சின்னம்" # VERIFY: Tamil wording
+  instagram_label: "A🔥K AURA"
+  instagram_url: "https://www.instagram.com/adhithakarikaln_aura/" # VERIFY: poster spells adhithakarikalan_aura
+contacts:
+  - name_en: Ami
+    name_ta: "அமி"
+    phone: "+919159540139"
+    display_phone: "+91 91595 40139"
+  - name_en: Mani
+    name_ta: "மணி"
+    phone: "+918610572296"
+    display_phone: "+91 86105 72296"
+  - name_en: Ramesh
+    name_ta: "ரமேஷ்"
+    phone: "+918056851146"
+    display_phone: "+91 80568 51146"
+routes:
+  3k:
+    geojson: "/routes/3k.geojson"
+    gpx: "/routes/3k.gpx"
+    distance_m: 3000
+    elevation_gain_m: 30
+    start: { lat: 11.637468, lng: 78.541506 }
+    finish: { lat: 11.640968, lng: 78.542275 }
+    water_km: [1.5]
+    direction: "South loop"
+  7k:
+    geojson: "/routes/7k.geojson"
+    gpx: "/routes/7k.gpx"
+    distance_m: 7000
+    elevation_gain_m: 63
+    start: { lat: 11.644144, lng: 78.543092 }
+    finish: { lat: 11.641328, lng: 78.542337 }
+    water_km: [2.5, 5.0]
+    direction: "North loop"

@@ -12,6 +12,9 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from fastapi.responses import HTMLResponse
+from backend.app.config.models import EventConfig
 from pydantic import BaseModel, ConfigDict, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -72,7 +75,10 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         connect_args={"check_same_thread": False, "timeout": 10},
     )
     with (ROOT / "backend/app/config/event.yaml").open(encoding="utf-8") as config_file:
-        config = yaml.safe_load(config_file)
+        settings = EventConfig.model_validate(yaml.safe_load(config_file))
+    settings.check_assets(ROOT / "frontend/public")
+    config = settings.model_dump(mode="json")
+    templates = Environment(loader=FileSystemLoader(ROOT / "docs"), autoescape=select_autoescape(["html"]))
     categories = {category["id"]: category for category in config["categories"]}
 
     @asynccontextmanager
@@ -100,7 +106,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                 return JSONResponse({"detail": "Missing demo request header."}, status_code=403)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Frame-Options"] = "DENY"
         return response
@@ -128,7 +134,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
 
     @application.get("/api/event")
     def get_event():
-        return {key: config[key] for key in ("event", "categories", "registration")}
+        return settings.public()
 
     @application.get("/api/demo/config")
     def get_demo_config(request: Request, response: Response):
@@ -209,19 +215,56 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             connection.execute(delete(registrations).where(registrations.c.owner_hash == owner))
         return Response(status_code=204)
 
-    @application.get("/")
-    def index():
-        return FileResponse(ROOT / "docs/wireframe.html")
+    @application.get("/", response_class=HTMLResponse)
+    @application.get("/wireframe.html", response_class=HTMLResponse)
+    @application.get("/about", response_class=HTMLResponse)
+    @application.get("/contact", response_class=HTMLResponse)
+    @application.get("/terms", response_class=HTMLResponse)
+    @application.get("/privacy", response_class=HTMLResponse)
+    @application.get("/refund", response_class=HTMLResponse)
+    @application.get("/pricing", response_class=HTMLResponse)
+    def index(request: Request):
+        event = config["event"]
+        organiser = config["organiser"]
+        origin = public_origin or str(request.base_url).rstrip("/")
+        page = request.url.path.strip("/") or "home"
+        if page == "wireframe.html":
+            page = "home"
+        headings = {"home": event["name_en"], "about": "About the association", "contact": "Contact", "terms": "Terms", "privacy": "Privacy", "refund": "Cancellation and refund", "pricing": "Pricing"}
+        copy = {
+            "name": event["name_en"], "nameTamil": event["name_ta"], "tagline": event["tagline_en"],
+            "taglineTamil": event["tagline_ta"], "edition": event["edition"],
+            "date": datetime.fromisoformat(event["date"]).strftime("%A, %d %B %Y"),
+            "venue": event["venue"], "instagram": organiser["instagram_label"],
+            "prize": f"INR {event['total_prize_inr']:,}",
+            "categories": [{"id": category["id"], "label": category["label"], "distance": str(category["distance_km"]), "unit": "KM"} for category in config["categories"]],
+        }
+        structured = {
+            "@context": "https://schema.org", "@type": "SportsEvent", "name": event["name_en"],
+            "startDate": event["date"], "url": origin + "/", "image": origin + "/brand/og-image.png",
+            "location": {"@type": "Place", "name": event["venue"]},
+            "organizer": {"@type": "SportsOrganization", "name": organiser["name_en"], "logo": origin + organiser["logo"], "sameAs": [organiser["instagram_url"]]},
+        }
+        return templates.get_template("wireframe.html").render(
+            data=settings.public(), event=event, organiser=organiser, contacts=config["contacts"],
+            copy=copy, page=page, heading=headings[page], origin=origin, structured=structured,
+        )
 
     @application.get("/routes/{filename}")
     def route_file(filename: str):
         if filename not in {"3k.gpx", "3k.geojson", "7k.gpx", "7k.geojson"}:
             raise HTTPException(404, "Route file not found.")
-        path = ROOT / filename
+        path = ROOT / "frontend/public/routes" / filename
         if not path.is_file():
             raise HTTPException(404, "Route file not available.")
         media_type = "application/gpx+xml" if path.suffix == ".gpx" else "application/geo+json"
         return FileResponse(path, media_type=media_type, filename=filename)
+
+    application.mount("/brand", StaticFiles(directory=ROOT / "frontend/public/brand"), name="brand")
+
+    @application.get("/manifest.webmanifest")
+    def manifest():
+        return FileResponse(ROOT / "frontend/public/manifest.webmanifest", media_type="application/manifest+json")
 
     application.mount("/", StaticFiles(directory=ROOT / "docs"), name="preview")
     return application

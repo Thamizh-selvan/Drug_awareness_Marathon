@@ -1,0 +1,15 @@
+{
+  "name": "run-for-hope-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node --check docs/site-content.js && node --check docs/route-map.js && node --check docs/route-profile.js && node --check docs/demo-checkout.js",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "jsdom": "^29.1.1",
+    "vitest": "^5.1.2"
+  }
+}

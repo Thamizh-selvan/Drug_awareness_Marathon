@@ -96,7 +96,7 @@ class CheckoutTests(unittest.TestCase):
             self.assertEqual(hosted.post("/api/demo/registrations", json=self.payload()).status_code, 403)
 
     def test_route_downloads_preserve_original_files(self):
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[1] / "frontend/public/routes"
         for category in ("3k", "7k"):
             for extension, media_type in (("gpx", "application/gpx+xml"), ("geojson", "application/geo+json")):
                 filename = f"{category}.{extension}"
@@ -108,10 +108,38 @@ class CheckoutTests(unittest.TestCase):
         for filename in ("demo.sqlite3", ".env", "app.py", "other.geojson", "%2E%2E%2Fdemo.sqlite3"):
             self.assertEqual(self.client.get(f"/routes/{filename}").status_code, 404)
 
+    def test_map_documents_allow_origin_only_cross_site_referrer(self):
+        for path in ("/", "/wireframe.html"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["referrer-policy"], "strict-origin-when-cross-origin")
+
     def test_render_rejects_wildcard_hostname(self):
         with patch.dict("os.environ", {"RENDER_EXTERNAL_HOSTNAME": "*.onrender.com"}):
             with self.assertRaises(ValueError):
                 create_app(self.database)
+
+    def test_public_brand_config_and_validation(self):
+        from backend.app.config.models import Contact, Organiser
+        from pydantic import ValidationError
+        config = self.client.get("/api/event").json()
+        self.assertEqual(len(config["contacts"]), 3)
+        self.assertEqual(set(config["routes"]), {"3k", "7k"})
+        self.assertNotIn("demo", config)
+        self.assertEqual(self.client.get(config["organiser"]["logo"]).status_code, 200)
+        with self.assertRaises(ValidationError):
+            Contact.model_validate({**config["contacts"][0], "phone": "9159540139"})
+        with self.assertRaises(ValidationError):
+            Organiser.model_validate({**config["organiser"], "instagram_url": "not-a-url"})
+
+    def test_config_rejects_missing_assets(self):
+        from backend.app.config.models import EventConfig
+        import yaml
+        root = Path(__file__).resolve().parents[1]
+        config = EventConfig.model_validate(yaml.safe_load((root / "backend/app/config/event.yaml").read_text(encoding="utf-8")))
+        config.organiser.logo = "/brand/missing.png"
+        with self.assertRaises(ValueError):
+            config.check_assets(root / "frontend/public")
 
     def test_render_shared_write_limit_keeps_health_available(self):
         hostname = "track-limit-test.onrender.com"

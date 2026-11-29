@@ -4,12 +4,14 @@
   const fit = document.getElementById('route-fit');
   const points = document.getElementById('route-points');
   const files = new Map();
+  const routeConfig = window.publicEvent.routes;
   let map;
   let layer;
   let library;
   let requestNumber = 0;
   let selected = '3k';
   let tileFailure = false;
+  let renderProfile = () => {};
   const colors = { '3k': '#b91c3c', '7k': '#1558b0' };
 
   function loadLibrary() {
@@ -27,7 +29,7 @@
   }
 
   function loadRoute(category) {
-    if (!files.has(category)) files.set(category, fetch(`/routes/${category}.geojson`, { signal: AbortSignal.timeout(15000) })
+    if (!files.has(category)) files.set(category, fetch(routeConfig[category].geojson, { signal: AbortSignal.timeout(15000) })
       .then(response => { if (!response.ok) throw new Error('Route unavailable.'); return response.json(); })
       .then(data => {
         if (data.type !== 'FeatureCollection' || !Array.isArray(data.features)) throw new Error('Invalid route.');
@@ -64,12 +66,14 @@
     document.getElementById('route-distance').textContent = '--';
     document.getElementById('route-elevation').textContent = '--';
     points.replaceChildren();
+    renderProfile = () => {};
+    document.getElementById('route-profile').replaceChildren();
     fit.disabled = true;
     if (layer) { layer.remove(); layer = null; }
     container.dataset.route = '';
     for (const format of ['gpx', 'geojson']) {
       const link = document.getElementById(`route-${format}`);
-      link.href = location.protocol === 'file:' ? `../${category}.${format}` : `/routes/${category}.${format}`;
+      link.href = routeConfig[category][format];
       link.textContent = `Download ${category.toUpperCase()} ${format === 'gpx' ? 'GPX' : 'GeoJSON'}`;
     }
     if (location.protocol === 'file:') {
@@ -83,8 +87,9 @@
     if (current !== requestNumber) return;
     const line = data.features.find(feature => feature.geometry?.type === 'LineString');
     const metadata = line.properties || {};
+    document.getElementById('route-direction').textContent = routeConfig[category].direction;
     document.getElementById('route-title').textContent = metadata.name || `${category.toUpperCase()} course`;
-    document.getElementById('route-distance').textContent = Number.isFinite(metadata.distance_m) ? `${(metadata.distance_m / 1000).toFixed(2)} km` : 'Not supplied';
+    document.getElementById('route-distance').textContent = Number.isFinite(metadata.distance_m) ? `${(metadata.distance_m / 1000).toFixed(3)} km` : 'Not supplied';
     document.getElementById('route-elevation').textContent = Number.isFinite(metadata.elevation_gain_m) ? `${metadata.elevation_gain_m} m` : 'Not supplied';
     const checkpoints = data.features.filter(feature => feature.geometry?.type === 'Point');
     checkpoints.forEach((feature, index) => {
@@ -99,6 +104,9 @@
     try {
       const leaflet = await loadLibrary();
       if (current !== requestNumber) return;
+      const otherCategory = Object.keys(routeConfig).find(key => key !== category);
+      const otherData = otherCategory ? await loadRoute(otherCategory).catch(() => null) : null;
+      if (current !== requestNumber) return;
       if (!map) {
         map = leaflet.map(container, { scrollWheelZoom: false });
         leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -108,10 +116,11 @@
           tileFailure = true;
           status.textContent = 'Street tiles are unavailable. The course line, checkpoints and downloads remain available.';
         }).addTo(map);
-        new ResizeObserver(() => { map.invalidateSize({ pan: false }); fitRoute(); }).observe(container);
+        new ResizeObserver(() => { map.invalidateSize({ pan: false }); fitRoute(); renderProfile(); }).observe(container);
       }
-      layer = leaflet.geoJSON(data, {
-        style: { color: colors[category], weight: 5, opacity: 0.95 },
+      const background = (otherData?.features || []).filter(feature => feature.geometry?.type === 'LineString').map(feature => ({ ...feature, properties: { ...feature.properties, background: true } }));
+      layer = leaflet.geoJSON({ type: 'FeatureCollection', features: [...background, ...data.features] }, {
+        style: feature => feature.properties?.background ? { color: colors[otherCategory], weight: 4, opacity: 0.3, dashArray: '6 6' } : { color: colors[category], weight: 5, opacity: 0.95 },
         pointToLayer(feature, position) {
           const name = feature.properties?.name || 'Checkpoint';
           const icon = text(pointSymbol(name, checkpoints.indexOf(feature)));
@@ -129,6 +138,8 @@
       container.dataset.route = category;
       fit.disabled = false;
       fitRoute();
+      renderProfile = () => window.renderRouteProfile(line, routeConfig[category], leaflet, colors[category]);
+      renderProfile();
       status.textContent = tileFailure ? 'Street tiles are unavailable. Course data and downloads remain available.' : `${metadata.name || category.toUpperCase()} loaded. ${checkpoints.length} marked checkpoints.`;
     } catch {
       if (current === requestNumber) status.textContent = 'The interactive map is unavailable. Course details and downloads remain available.';
