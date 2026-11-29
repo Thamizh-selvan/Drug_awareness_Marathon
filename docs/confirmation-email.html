@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{{ data.event.name_en }} confirmation</title></head><body>
+<header><img src="{{ origin }}{{ data.organiser.logo }}" alt="{{ data.organiser.logo_alt_en }}" width="64" height="64" style="border-radius:50%;border:3px solid white"><h1>{{ data.event.name_en }}</h1></header>
+<h2>Test payment confirmed</h2><p>{{ entry.name }}: {{ entry.bib }}</p><p>TEST MODE. Not valid for race entry. No real payment collected.</p>
+<p>{{ entry.category|upper }}: {{ '%.1f'|format(route.distance_m / 1000) }} km loop</p><p>{{ data.event.date }} / Asia/Kolkata</p>
+<p><a href="https://www.openstreetmap.org/?mlat={{ route.start_finish.lat }}&mlon={{ route.start_finish.lng }}#map=17/{{ route.start_finish.lat }}/{{ route.start_finish.lng }}">Start &amp; finish: School ground (map link)</a></p>
+<p>See you at the finish line</p><img src="{{ origin }}{{ data.medal.image }}" alt="{{ data.medal.alt_en }}" width="256" height="140">
+<footer><p>Organised by {{ data.organiser.name_en }}</p>{% for contact in data.contacts %}<p><a href="tel:{{ contact.phone }}">{{ contact.name_en }} {{ contact.display_phone }}</a></p>{% endfor %}</footer>
+</body></html>

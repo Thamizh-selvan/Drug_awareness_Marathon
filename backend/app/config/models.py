@@ -45,12 +45,12 @@ class Contact(BaseModel):
 
 
 class Route(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     geojson: str
     gpx: str
     distance_m: float = Field(gt=0)
     elevation_gain_m: float = Field(ge=0)
-    start: Coordinates
-    finish: Coordinates
+    start_finish: Coordinates
     water_km: list[float]
     direction: str
 
@@ -61,18 +61,31 @@ class Route(BaseModel):
         return self
 
 
+class Medal(BaseModel):
+    title_en: str
+    title_ta: str
+    image: str
+    fallback: str
+    alt_en: str
+    alt_ta: str
+    caption_en: str
+    caption_ta: str
+    disclaimer: str
+
+
 class EventConfig(BaseModel):
     event: Event
     organiser: Organiser
     contacts: list[Contact] = Field(min_length=1)
     routes: dict[str, Route]
+    medal: Medal
     categories: list[dict]
     registration: dict
     demo: dict
 
     def check_assets(self, public_root: Path):
         root = public_root.resolve()
-        paths = [self.organiser.logo]
+        paths = [self.organiser.logo, self.medal.image, self.medal.fallback]
         for route in self.routes.values():
             paths.extend([route.geojson, route.gpx])
         for asset in paths:

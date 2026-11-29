@@ -1,0 +1,228 @@
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import logging
+import os
+from uuid import UUID, uuid4
+
+from fastapi import BackgroundTasks, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+import razorpay
+from sqlalchemy import Column, Integer, LargeBinary, MetaData, String, Table, UniqueConstraint, func, insert, select, update
+
+from demo.confirmations import confirmation_pdf, confirmation_email, send_email
+
+payment_metadata = MetaData()
+entries = Table(
+    "test_registrations", payment_metadata,
+    Column("id", String, primary_key=True), Column("owner_hash", String, nullable=False),
+    Column("request_key", String, nullable=False), Column("name", String, nullable=False),
+    Column("email", String, nullable=False), Column("category", String, nullable=False),
+    Column("shirt_size", String, nullable=False), Column("amount_paise", Integer, nullable=False),
+    Column("currency", String, nullable=False), Column("order_id", String, unique=True),
+    Column("payment_id", String, unique=True), Column("status", String, nullable=False),
+    Column("bib_number", Integer, unique=True), Column("created_at", String, nullable=False),
+    UniqueConstraint("owner_hash", "request_key"),
+)
+bibs = Table("test_bib_sequence", payment_metadata, Column("id", Integer, primary_key=True, autoincrement=True), Column("registration_id", String, unique=True, nullable=False))
+events = Table("razorpay_events", payment_metadata, Column("id", String, primary_key=True), Column("body_hash", String, nullable=False), Column("event_type", String, nullable=False), Column("outcome", String, nullable=False))
+refunds = Table("test_refunds", payment_metadata, Column("id", String, primary_key=True), Column("payment_id", String, nullable=False), Column("amount", Integer, nullable=False))
+jobs = Table("confirmation_jobs", payment_metadata, Column("registration_id", String, primary_key=True), Column("pdf", LargeBinary), Column("email_html", String), Column("email_state", String, nullable=False, default="pending"))
+logger = logging.getLogger("event.payments")
+
+
+class Registration(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    category: str
+    shirt_size: str
+    request_key: UUID
+    test_only: bool
+
+
+def install_payments(application, engine, config, origin, owner_hash, limiter):
+    key_id = os.getenv("RAZORPAY_KEY_ID", "")
+    key_secret = os.getenv("RAZORPAY_KEY_SECRET", "")
+    webhook_secret = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
+    enabled = bool(key_id.startswith("rzp_test_") and key_secret and webhook_secret)
+    client = razorpay.Client(auth=(key_id, key_secret)) if enabled else None
+    amount = int(os.getenv("RAZORPAY_TEST_AMOUNT_PAISE", "25000"))
+    if not 100 <= amount <= 1000000:
+        raise ValueError("Test amount must be between INR 1 and INR 10,000.")
+
+    def public(entry):
+        return {"id": entry["id"], "name": entry["name"], "category": entry["category"].upper(), "status": entry["status"], "test_only": True,
+                "bib": f"TEST-{entry['bib_number']:06d}" if entry["bib_number"] else None,
+                "amount_paise": entry["amount_paise"], "currency": entry["currency"]}
+
+    def owned(connection, identifier, request):
+        entry = connection.execute(select(entries).where(entries.c.id == str(identifier), entries.c.owner_hash == owner_hash(request))).mappings().first()
+        if not entry:
+            raise HTTPException(404, "Registration not found.")
+        return dict(entry)
+
+    def fulfil(identifier):
+        try:
+            with engine.begin() as connection:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+                entry = connection.execute(select(entries).where(entries.c.id == identifier)).mappings().first()
+                job = connection.execute(select(jobs).where(jobs.c.registration_id == identifier)).mappings().first()
+                if not entry or entry["status"] != "CONFIRMED" or not job:
+                    return
+                entry = dict(entry)
+                needs_pdf = job["pdf"] is None
+            if needs_pdf:
+                pdf = confirmation_pdf(config, {**entry, **public(entry)}, origin)
+                html = confirmation_email(config, {**entry, **public(entry)}, origin)
+                with engine.begin() as connection:
+                    connection.execute(update(jobs).where(jobs.c.registration_id == identifier, jobs.c.pdf.is_(None)).values(pdf=pdf, email_html=html))
+            with engine.begin() as connection:
+                claimed = connection.execute(update(jobs).where(jobs.c.registration_id == identifier, jobs.c.email_state == "pending").values(email_state="sending")).rowcount
+                job = connection.execute(select(jobs).where(jobs.c.registration_id == identifier)).mappings().one()
+            if claimed:
+                state = send_email(config, entry["email"], job["email_html"], job["pdf"])
+                with engine.begin() as connection:
+                    connection.execute(update(jobs).where(jobs.c.registration_id == identifier).values(email_state=state))
+        except Exception:
+            logger.error("confirmation outcome=failed")
+
+    @application.get("/api/payments/config")
+    def payment_config():
+        return {"enabled": enabled, "test_only": True, "amount_paise": amount, "currency": "INR"}
+
+    @application.post("/api/registrations", status_code=201)
+    @limiter.shared_limit("60/minute", scope="demo-writes")
+    def register(payload: Registration, request: Request):
+        if not enabled:
+            raise HTTPException(503, "Razorpay test checkout is not configured.")
+        if payload.test_only is not True or payload.category not in config["routes"] or payload.shirt_size not in config["registration"]["tshirt_sizes"]:
+            raise HTTPException(422, "Choose a valid test category, size and consent.")
+        owner = owner_hash(request)
+        with engine.begin() as connection:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            entry = connection.execute(select(entries).where(entries.c.owner_hash == owner, entries.c.request_key == str(payload.request_key))).mappings().first()
+            if entry:
+                if any(entry[field] != str(getattr(payload, field)) for field in ("name", "email", "category", "shirt_size")):
+                    raise HTTPException(409, "Request key already used with different details.")
+                if not entry["order_id"]:
+                    raise HTTPException(409, "Order creation needs reconciliation. Do not retry payment; contact the organiser.")
+            else:
+                if connection.scalar(select(func.count()).select_from(entries)) >= 1000:
+                    raise HTTPException(503, "Test registration limit reached.")
+                identifier = str(uuid4())
+                connection.execute(insert(entries).values(id=identifier, owner_hash=owner, request_key=str(payload.request_key), name=payload.name, email=str(payload.email), category=payload.category, shirt_size=payload.shirt_size, amount_paise=amount, currency="INR", status="CREATING_ORDER", created_at=datetime.now(timezone.utc).isoformat()))
+                entry = connection.execute(select(entries).where(entries.c.id == identifier)).mappings().one()
+            entry = dict(entry)
+        if not entry["order_id"]:
+            try:
+                order = client.order.create({"amount": amount, "currency": "INR", "receipt": entry["id"], "partial_payment": False}, timeout=10)
+                if order.get("amount") != amount or order.get("currency") != "INR" or not str(order.get("id", "")).startswith("order_"):
+                    raise ValueError("Unexpected order response")
+                with engine.begin() as connection:
+                    connection.execute(update(entries).where(entries.c.id == entry["id"]).values(order_id=order["id"], status="PENDING"))
+                entry.update(order_id=order["id"], status="PENDING")
+            except Exception:
+                logger.error("order outcome=reconciliation_required")
+                raise HTTPException(502, "Order creation could not be confirmed. Contact the organiser before retrying.") from None
+        return {**public(entry), "checkout": {"key": key_id, "order_id": entry["order_id"], "amount": entry["amount_paise"], "currency": entry["currency"], "name": config["organiser"]["name_en"], "description": f"{config['event']['name_en']} - {entry['category'].upper()}", "image": origin + config["organiser"]["logo"]}}
+
+    @application.get("/api/registrations/{identifier}")
+    def registration_status(identifier: UUID, request: Request, background: BackgroundTasks):
+        with engine.connect() as connection:
+            entry = owned(connection, identifier, request)
+            job = connection.execute(select(jobs).where(jobs.c.registration_id == str(identifier))).mappings().first()
+        if entry["status"] == "CONFIRMED":
+            background.add_task(fulfil, str(identifier))
+        return {**public(entry), "pdf_ready": bool(job and job["pdf"]), "email_status": job["email_state"] if job else "pending"}
+
+    @application.get("/api/registrations/{identifier}/bib.pdf")
+    def download_bib(identifier: UUID, request: Request):
+        with engine.connect() as connection:
+            entry = owned(connection, identifier, request)
+            if entry["status"] != "CONFIRMED":
+                raise HTTPException(409, "Bib unavailable until confirmed; refunded bibs are invalid.")
+            pdf = connection.scalar(select(jobs.c.pdf).where(jobs.c.registration_id == str(identifier)))
+        if not pdf:
+            raise HTTPException(409, "PDF is being prepared. Refresh registration status.")
+        return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{public(entry)["bib"]}.pdf"'})
+
+    @application.post("/api/webhooks/razorpay")
+    async def webhook(request: Request, background: BackgroundTasks):
+        if not enabled:
+            raise HTTPException(503, "Test webhook is not configured.")
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 262144:
+                raise HTTPException(413, "Webhook too large.")
+        try:
+            client.utility.verify_webhook_signature(bytes(raw).decode("utf-8"), request.headers.get("x-razorpay-signature", ""), webhook_secret)
+        except Exception:
+            logger.warning("webhook outcome=invalid_signature")
+            raise HTTPException(400, "Invalid webhook signature.") from None
+        event_id = request.headers.get("x-razorpay-event-id", "")
+        if not event_id or len(event_id) > 128:
+            raise HTTPException(400, "Missing or invalid event ID.")
+        try:
+            body = json.loads(raw)
+            event_type = body["event"]
+            payload = body["payload"]
+            payment = payload.get("payment", {}).get("entity", {})
+            refund = payload.get("refund", {}).get("entity", {})
+            if not isinstance(event_type, str) or not isinstance(payment, dict) or not isinstance(refund, dict):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise HTTPException(400, "Invalid webhook payload.") from None
+        digest = sha256(raw).hexdigest()
+        job_id = None
+        with engine.begin() as connection:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            previous = connection.execute(select(events).where(events.c.id == event_id)).mappings().first()
+            if previous:
+                if previous["body_hash"] != digest:
+                    raise HTTPException(409, "Event ID collision.")
+                logger.info("webhook outcome=duplicate")
+                return {"status": "duplicate"}
+            outcome = "ignored"
+            if event_type in {"payment.captured", "payment.failed", "order.paid"}:
+                order_id = payment.get("order_id")
+                entry = connection.execute(select(entries).where(entries.c.order_id == order_id)).mappings().first() if isinstance(order_id, str) and order_id.startswith("order_") else None
+                if entry and payment.get("amount") == entry["amount_paise"] and payment.get("currency") == entry["currency"] and str(payment.get("id", "")).startswith("pay_"):
+                    identifier = entry["id"]
+                    if event_type == "payment.failed" and entry["status"] in {"PENDING", "FAILED"}:
+                        connection.execute(update(entries).where(entries.c.id == identifier).values(status="FAILED"))
+                        outcome = "failed"
+                    elif event_type in {"payment.captured", "order.paid"} and payment.get("status") == "captured" and (not entry["payment_id"] or entry["payment_id"] == payment["id"]):
+                        number = entry["bib_number"]
+                        if number is None:
+                            number = connection.execute(insert(bibs).values(registration_id=identifier)).inserted_primary_key[0]
+                        refunded = connection.scalar(select(func.coalesce(func.sum(refunds.c.amount), 0)).where(refunds.c.payment_id == payment["id"]))
+                        state = "REFUNDED" if refunded >= entry["amount_paise"] else "PARTIALLY_REFUNDED" if refunded else "CONFIRMED"
+                        connection.execute(update(entries).where(entries.c.id == identifier).values(status=state, payment_id=payment["id"], bib_number=number))
+                        if state == "CONFIRMED":
+                            if not connection.scalar(select(jobs.c.registration_id).where(jobs.c.registration_id == identifier)):
+                                connection.execute(insert(jobs).values(registration_id=identifier, email_state="pending"))
+                            job_id = identifier
+                        outcome = state.lower()
+                else:
+                    outcome = "unmatched_order_or_amount"
+            elif event_type == "refund.processed":
+                if not (str(refund.get("id", "")).startswith("rfnd_") and str(refund.get("payment_id", "")).startswith("pay_") and isinstance(refund.get("amount"), int) and refund["amount"] > 0 and refund.get("status") == "processed"):
+                    raise HTTPException(400, "Invalid refund event.")
+                if not connection.scalar(select(refunds.c.id).where(refunds.c.id == refund["id"])):
+                    connection.execute(insert(refunds).values(id=refund["id"], payment_id=refund["payment_id"], amount=refund["amount"]))
+                entry = connection.execute(select(entries).where(entries.c.payment_id == refund["payment_id"])).mappings().first()
+                if entry:
+                    refunded = connection.scalar(select(func.sum(refunds.c.amount)).where(refunds.c.payment_id == refund["payment_id"]))
+                    state = "REFUNDED" if refunded >= entry["amount_paise"] else "PARTIALLY_REFUNDED"
+                    connection.execute(update(entries).where(entries.c.id == entry["id"]).values(status=state))
+                    outcome = state.lower()
+                else:
+                    outcome = "refund_saved_before_capture"
+            connection.execute(insert(events).values(id=event_id, body_hash=digest, event_type=event_type[:80] if event_type in {"payment.captured", "payment.failed", "order.paid", "refund.processed"} else "unsupported", outcome=outcome))
+        if job_id:
+            background.add_task(fulfil, job_id)
+        safe_type = event_type if event_type in {"payment.captured", "payment.failed", "order.paid", "refund.processed"} else "unsupported"
+        logger.info("webhook type=%s outcome=%s", safe_type, outcome)
+        return {"status": "processed", "outcome": outcome}

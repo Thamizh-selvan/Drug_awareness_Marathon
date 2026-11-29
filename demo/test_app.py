@@ -1,4 +1,5 @@
 import tempfile
+import xml.etree.ElementTree as ET
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -11,6 +12,26 @@ from demo.app import COOKIE, create_app
 
 
 class CheckoutTests(unittest.TestCase):
+    def test_v2_loops_and_medal_assets(self):
+        config = self.client.get('/api/event').json()
+        self.assertEqual(config['contacts'][0]['name_en'], 'Annamalai')
+        namespace = {'gpx': 'http://www.topografix.com/GPX/1/1'}
+        for category, route in config['routes'].items():
+            self.assertNotIn('start', route)
+            self.assertNotIn('finish', route)
+            data = self.client.get(route['geojson']).json()
+            line = next(feature for feature in data['features'] if feature['geometry']['type'] == 'LineString')
+            expected = [route['start_finish']['lng'], route['start_finish']['lat']]
+            self.assertEqual(line['geometry']['coordinates'][0][:2], expected)
+            self.assertEqual(line['geometry']['coordinates'][-1][:2], expected)
+            self.assertEqual(line['properties']['distance_m'], route['distance_m'])
+            flags = [feature for feature in data['features'] if feature['geometry']['type'] == 'Point' and 'START / FINISH' in feature['properties']['name']]
+            self.assertEqual(len(flags), 1)
+            track = ET.fromstring(self.client.get(route['gpx']).content).findall('.//gpx:trkpt', namespace)
+            self.assertEqual(track[0].attrib, track[-1].attrib)
+        for key in ('image', 'fallback'):
+            self.assertEqual(self.client.get(config['medal'][key]).status_code, 200)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.database = Path(self.temporary.name) / "test.sqlite3"

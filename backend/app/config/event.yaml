@@ -16,14 +16,14 @@ event:
   contact: { phone: TBD, email: TBD, address: TBD }
 categories:
   - id: "3k"
-    label: "3 km Walk / Run"
-    distance_km: 3
+    label: "3K"
+    distance_km: 3.4
     fee_inr: TBD
     slot_cap: TBD
     min_age: TBD
   - id: "7k"
-    label: "7 km Walk / Run"
-    distance_km: 7
+    label: "7K"
+    distance_km: 7.33
     fee_inr: TBD
     slot_cap: TBD
     min_age: TBD
@@ -49,8 +49,8 @@ organiser:
   instagram_label: "A🔥K AURA"
   instagram_url: "https://www.instagram.com/adhithakarikaln_aura/" # VERIFY: poster spells adhithakarikalan_aura
 contacts:
-  - name_en: Ami
-    name_ta: "அமி"
+  - name_en: Annamalai
+    name_ta: "அண்ணாமலை"
     phone: "+919159540139"
     display_phone: "+91 91595 40139"
   - name_en: Mani
@@ -65,18 +65,26 @@ routes:
   3k:
     geojson: "/routes/3k.geojson"
     gpx: "/routes/3k.gpx"
-    distance_m: 3000
-    elevation_gain_m: 30
-    start: { lat: 11.637468, lng: 78.541506 }
-    finish: { lat: 11.640968, lng: 78.542275 }
-    water_km: [1.5]
+    distance_m: 3400
+    elevation_gain_m: 33
+    start_finish: { lat: 11.640968, lng: 78.542275 }
+    water_km: [1.7]
     direction: "South loop"
   7k:
     geojson: "/routes/7k.geojson"
     gpx: "/routes/7k.gpx"
-    distance_m: 7000
-    elevation_gain_m: 63
-    start: { lat: 11.644144, lng: 78.543092 }
-    finish: { lat: 11.641328, lng: 78.542337 }
+    distance_m: 7330
+    elevation_gain_m: 67
+    start_finish: { lat: 11.641328, lng: 78.542337 }
     water_km: [2.5, 5.0]
     direction: "North loop"
+medal:
+  title_en: "Your finisher medal"
+  title_ta: "உங்கள் நிறைவு பதக்கம்" # VERIFY: Tamil wording
+  image: "/medal/finisher-medal.webp"
+  fallback: "/medal/finisher-medal.jpg"
+  alt_en: "Finisher medal design for Attur Run for Hope"
+  alt_ta: "ஆத்தூர் நம்பிக்கை ஓட்டத்தின் நிறைவு பதக்க வடிவமைப்பு" # VERIFY: Tamil wording
+  caption_en: "A finish to remember." # VERIFY: draft caption
+  caption_ta: "நினைவில் நிற்கும் நிறைவு." # VERIFY: draft caption
+  disclaimer: "Draft preview: the supplied artwork shows 2027; this event is scheduled for 2026. Final medal design and eligibility require organiser confirmation." # VERIFY: artwork year

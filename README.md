@@ -1,6 +1,6 @@
-# Attur Run for Hope Demo
+# Run for Hope Test Preview
 
-A local design prototype with an original relay-baton mascot, SQLite-backed demo entries, and a **simulated payment gateway**. It does not call Razorpay, charge money, reserve race slots or issue valid race bibs. Use fictional names only.
+A server-rendered event preview with SQLite, closed-loop course maps, a finisher-medal preview, a simulator and a separate **Razorpay test-mode** checkout. Neither flow collects real money or issues valid race entries. Use fictional names and test details only.
 
 ## Run Locally
 
@@ -15,11 +15,13 @@ Open **http://127.0.0.1:8787**. If the port is already occupied, choose another 
 
 The [HTML template](docs/wireframe.html) is now server-rendered with Jinja2; open it through the local server, not directly as a file. Restart the server after editing [event config](backend/app/config/event.yaml).
 
+Local secrets belong in `.env`, which is git-ignored along with its variants. [The example](.env.example) contains empty placeholders only. `python-dotenv` loads the root file without overriding existing environment variables. Never commit or share the filled file. On Render, enter secrets directly in the service's Environment settings, not in the repository.
+
 ## Render Free Preview
 
 [render.yaml](render.yaml) defines one **free** Python 3.12.12 web service in Singapore. It serves the website and API together, with SQLite on ephemeral local storage. It does not provision a paid disk, external database or real payment gateway.
 
-1. Put this project in a GitHub, GitLab or Bitbucket repository that Render can access. Include `demo`, `docs`, `backend/app/config`, `frontend/public`, `render.yaml` and `.gitignore`. The generated public brand and route assets are required at startup. Never upload `.venv`, `.env`, database files or actual participant data. A private repository is suitable.
+1. Put this project in a GitHub, GitLab or Bitbucket repository that Render can access. Include `demo`, `docs`, `backend` (including the licensed PDF font), `frontend/public`, `render.yaml` and `.gitignore`. Public assets and the font are required at startup. Never upload `.venv`, `.env`, database files or actual participant data. A private repository is suitable.
 2. Sign in at <https://dashboard.render.com/> directly. Do not share account passwords or API keys in chat.
 3. Choose **New > Blueprint**, connect that repository and select its branch. Leave the service root at the repository root.
 4. Check that the preview contains only one web service with **Free** selected, then deploy. Automatic deployments are disabled; deploy later changes manually.
@@ -49,19 +51,33 @@ The sample INR 250 amount is under `demo.amount_paise` in YAML. It is **not** an
 
 [Event config](backend/app/config/event.yaml) owns event names, organiser identity, bilingual logo alternatives, named contacts, Instagram links and route configuration. [Pydantic models](backend/app/config/models.py) validate phone/display-number agreement, URLs, coordinates, water-station distances and required local asset paths before startup. Kalpaganur remains in the venue and affiliate addresses.
 
-Public views: `/`, `/about`, `/contact`, `/terms`, `/privacy`, `/refund` and `/pricing`. Policies and association history remain explicitly marked drafts. Named contact links use `tel:` and WhatsApp with the configured event name. The language control translates event/organiser branding, not the whole interface.
+Public views: `/`, `/about`, `/contact`, `/terms`, `/privacy`, `/refund`, `/pricing` and `/volunteer`. Policies and association history remain explicitly marked drafts. Named contact links use `tel:` and WhatsApp with the configured event name. The language control translates event/organiser branding, not the whole interface.
 
-The supplied `inputs` package had misleading filenames, including binary images named as route/config files. Originals were preserved. [Asset builder](scripts/build-public-assets.py) maps those originals by their verified contents, copies logo bytes unchanged, updates public GPX metadata, and generates the manifest and 1200x630 social image:
+The v2 package at `inputs/inputs_1` had misleading filenames and no actual event YAML or 3K GeoJSON. With approval, config uses the supplied prompt, medal captions are marked drafts, and 3K GeoJSON is reconstructed from the GPX track and waypoints. Originals remain untouched. [Asset builder](scripts/build-public-assets.py) uses this verified mapping:
+
+| Input | Actual asset |
+| --- | --- |
+| `README (1).md` | 3K GPX |
+| `CLAUDE_CODE_PROMPT (1).md` | 7K GPX |
+| `event.update (1).yaml` | 7K GeoJSON |
+| `3k.gpx` / `7k (1).gpx` | Medal JPG / WebP |
+| `logo-32 (1).png` | Original 1024px association logo |
+| `finisher-medal.webp` / `association-logo (1).png` | 512px / 192px logos |
+| `favicon (1).ico` / `finisher-medal.jpg` | 180px / 32px logos |
+| `logo-512 (1).png` | ICO favicon |
+
+The builder validates GPX/GeoJSON coordinate agreement and loop closure, copies logo originals byte-for-byte, and generates responsive medal copies, the manifest and 1200x630 logo/title/medal social image:
 
 ```powershell
 & .venv/Scripts/python.exe scripts/build-public-assets.py
 ```
 
-Rebuilding requires the original local input package; Render serves the already-generated `frontend/public` files and does not need that package. Rebuild after changing event branding, then include the generated assets in the next deployment. The source logo is not recoloured or filtered.
+When the input package is absent, the builder can use the existing root routes and public originals. Render serves already-generated assets. Rebuild after changing event branding, then include generated files in deployment. The original logo is not recoloured or re-encoded.
 
 ### Verify Before Publishing
 
 - Confirm Tamil event/association wording and logo alternatives.
+- Confirm Tamil medal wording, draft caption and eligibility. The supplied medal image says **2027**, while the configured event is in **2026**; the preview visibly discloses this mismatch.
 - Confirm Instagram: configured `adhithakarikaln_aura`; the poster spells `adhithakarikalan_aura`.
 - Confirm school-ground venue coordinates and course start/finish locations with the organiser.
 - Confirm the association's legal name against Razorpay KYC before any real payment integration.
@@ -70,22 +86,24 @@ Rebuilding requires the original local input package; Render serves the already-
 
 ## Local Data
 
-SQLite creates `demo.sqlite3` in the project root, outside the publicly served `docs` directory. SQLAlchemy 2 manages the two demo tables: `demo_registrations` and `demo_payments`. Data includes the fictional name, category, shirt size, timestamps and simulated outcome. No phone, email or financial credentials are collected.
+SQLite creates `demo.sqlite3` outside the public directory. Simulator tables retain fictional name, category, shirt size and outcome. The separate test-payment tables also retain the test email, provider order/payment IDs, webhook event IDs/body hashes, refunds, bib sequence and confirmation jobs/PDFs. No card details, gateway secrets or participant phone numbers are stored. Application webhook logs contain only event types and outcomes.
 
 A random httpOnly, SameSite browser cookie scopes entry access. Its lifetime is 24 hours; expiry removes access, not the underlying database records. The cookie is not Secure on loopback HTTP and is Secure when the Render hostname is configured. This is not production authentication.
 
-**Clear my demo entries** deletes the current browser's demo registrations and payments. To reset all local test data, stop the server first and remove the demo SQLite file and any associated WAL/SHM files. Database files, `.venv`, `.env` and bytecode are git-ignored. Do not put real participant data into this prototype.
+**Clear my demo entries** deletes simulator records only. **Start another test** resets the checkout form, not saved Razorpay test records. To reset all local test data, stop the server first and remove the demo SQLite file and any associated WAL/SHM files. Database files, `.venv`, `.env` and bytecode are git-ignored. Do not enter real participant data.
 
-The browser shows the most recent 10 entries in its session. Repeated creation with the same request key is idempotent, and SQLite write transactions serialize simulated payment transitions. This is not a production slot-cap or webhook concurrency implementation.
+The simulator shows the latest 10 session entries. Request keys, serialized SQLite writes and unique constraints prevent duplicate order creation, webhook processing and bib assignment while the database exists. There are no production slot holds or verified race-entry claims.
 
 ## Course Maps
 
 The **Know the course** section highlights the selected 3K or 7K route and shows the other route faintly. GeoJSON supplies the course lines, start/finish, kilometre points, water stations, distance and elevation gain. Elevation strips use the supplied track heights and Leaflet distance calculations, with configured water-station markers. Selecting a race lane also selects its map; browsing maps does not change the registration form.
 
-- 3K: [GeoJSON](3k.geojson), [GPX](3k.gpx); supplied distance 3.00 km, elevation gain 30 m.
-- 7K: [GeoJSON](7k.geojson), [GPX](7k.gpx); supplied distance 7.00 km, elevation gain 63 m.
+- 3K: [GeoJSON](3k.geojson), [GPX](3k.gpx); measured 3.40 km, elevation gain 33 m, water at 1.7 km.
+- 7K: [GeoJSON](7k.geojson), [GPX](7k.gpx); measured 7.33 km, elevation gain 67 m, water at 2.5/5.0 km.
 
-Root route files remain available; GPX creator/event-name metadata now uses the new brand without changing coordinates. The download endpoint serves the four allowlisted files from `frontend/public/routes` at `/routes/3k.geojson`, `/routes/3k.gpx`, `/routes/7k.geojson` and `/routes/7k.gpx`. No other project files are exposed by this endpoint.
+Both courses close at their configured `start_finish` point. Maps use one combined flag per course, direction arrows follow the coordinate order, and measured distance labels come from `distance_m`. The category labels remain 3K/7K. Profiles use the supplied elevations.
+
+Root and public route files now contain the supplied v2 loops, replacing v1 routes with separate endpoints. The download endpoint serves only the four allowlisted public GPX/GeoJSON files. No other project files are exposed by this endpoint.
 
 The map uses pinned Leaflet 1.9.4 from unpkg, with integrity checks, and attributed OpenStreetMap tiles. The fit control uses a pinned Lucide icon. Map JavaScript and tiles load as the section approaches the viewport. An internet connection is needed for the map assets; route details and downloads remain available if the map library fails. HTTP hosting is required. Course metadata is displayed as supplied, not as certification of the route or a replacement for organiser instructions.
 
@@ -100,7 +118,8 @@ OpenStreetMap requires browser tile requests to include an accurate Referer. The
 ## Verification
 
 ```powershell
-& .venv/Scripts/python.exe -m pytest demo/test_app.py -q
+& .venv/Scripts/python.exe -m pytest demo -q
+& .venv/Scripts/python.exe scripts/audit-secrets.py
 npm ci
 npx playwright install chromium
 npm test
@@ -110,16 +129,48 @@ npm run test:e2e
 
 Start the local server before Playwright. Set `PREVIEW_URL` to test a different local port. `npm run build` checks static JavaScript syntax; this server-rendered prototype has no Vite bundle or frontend compilation step.
 
-Fourteen backend tests cover simulator transactions and ownership, hosting safeguards, exact allowlisted downloads, referrer policy, public config and asset validation. Two Vitest checks cover profile rendering and missing elevations. Three Playwright tests cover public-page branding/old-name regression, contacts and language alternatives, simulated checkout persistence, route comparison and horizontal overflow at 390px/1440px. These are simulator checks, **not Razorpay test-mode verification**.
+Backend checks cover simulator safeguards, closed loops, medal files, signed raw-body validation, server-owned amounts, duplicate and out-of-order events, refunds, session ownership and TEST PDFs. Vitest checks profiles. Playwright covers public branding, simulator persistence, both viewport sizes and the rule that an SDK callback alone cannot show confirmation.
 
-Playwright saves header, hero, footer, contact, both routes and elevation captures under `artifacts/rebrand/390` and `artifacts/rebrand/1440`. Long route-section snapshots hide the fixed navigation overlay for readability. Artifacts are git-ignored. No confirmed e-bib screenshot is supplied: real confirmation/PDF generation is not implemented.
+Current screenshots are under `artifacts/v2/390` and `artifacts/v2/1440`, including the medal. Route/profile snapshots hide the fixed navigation overlay. `artifacts/v2/confirmed-test-bib.pdf` and its rendered previews come from signed synthetic webhook fixtures, **not a payment observed in the Razorpay dashboard**. The browser payment test mocks Checkout and API responses; provider end-to-end verification remains a separate gate. Artifacts are git-ignored.
 
-Local homepage Lighthouse 12.6.1 results: mobile **99 performance / 100 accessibility**, desktop **100 / 100**, and mobile CLS **0**. JSON reports are in `artifacts/rebrand`. These are local measurements, not guarantees for Render or third-party tile delivery. Lighthouse was used temporarily, then removed from project dependencies because its transitive audit chain had unresolved advisories.
+V2 local mobile Lighthouse: **99 performance / 100 accessibility**, CLS **0**. The JSON report is in `artifacts/v2/lighthouse-mobile.json`. Local scores are not guarantees for Render or third-party tile delivery. Lighthouse is temporary audit tooling, not a project dependency, because its dependency chain had unresolved advisories.
+
+## Razorpay Test Mode
+
+Final endpoint after deployment: **https://track-demo-preview.onrender.com/api/webhooks/razorpay**
+
+FastAPI serves pages and APIs together; no separate frontend proxy is required. Only this webhook path bypasses browser-origin/demo-header checks, and it requires the SDK's raw-body signature verification. Missing configuration returns 503; invalid signatures return 400. The body is bounded to 256 KiB.
+
+Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` in local `.env` or Render's Environment settings. Only test-prefixed key IDs enable checkout. `RAZORPAY_TEST_AMOUNT_PAISE` defaults to the explicitly labelled INR 250 sample, not an approved race fee. Only the public key ID reaches the browser, in the `/api/registrations` response; secrets remain server-side.
+
+Checkout's `name`, `description`, `image`, `key` and `order_id` options match [Standard Checkout documentation](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/). The browser callback only starts status polling. Matching captured-payment webhooks are the authority for confirmation.
+
+Supported events: `payment.captured`, `payment.failed`, `order.paid`, `refund.processed`. Webhook event IDs and payment IDs are idempotent, amount/currency/order must match, late failures do not undo capture, and refunds received before capture are retained. Full or partial refunds block bib downloads pending organiser review. A timed-out order creation is not automatically retried because it may already exist at Razorpay; reconcile it before another attempt.
+
+Confirmation jobs and PDFs are stored in SQLite. Background work happens after the webhook response, and pending PDF work retries when the owner checks status. Optional SMTP uses STARTTLS and `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`. Without SMTP, PDF downloads still work and email status is `disabled`. Delivery failures/ambiguous sends require operator review; there is no claim of exactly-once SMTP delivery. Durable workers/retries remain a go-live requirement.
+
+### Test Checklist
+
+1. Enter test credentials directly in Render and restart/deploy. Never paste secrets into chat or source.
+2. In Razorpay **Test Mode**, add the endpoint above, set the same webhook secret, and subscribe to all four supported events.
+3. Open the site's Razorpay test checkout, use fictional details and a documented Razorpay test payment method. Do not use real card details.
+4. Confirm the dashboard payment is **captured** and webhook delivery returns **200**.
+5. Confirm the registration becomes **CONFIRMED** with one `TEST-` bib; download it and check organiser, contacts and loop distance. Refresh and replay the webhook: the bib must not change.
+6. Test failure and refund outcomes. A failed payment cannot generate a bib, and refunded registrations cannot download one.
+7. Verify SMTP separately using an address you control; record provider delivery evidence before claiming email delivery works.
+
+## Go-live
+
+- Upgrade to paid Render web hosting and paid PostgreSQL **before live mode**. Free web instances sleep and lose SQLite state; free Render PostgreSQL, if provisioned, has an expiry. No paid services are created by this update.
+- Migrate data with reviewed migrations, add durable confirmation workers, backups, reconciliation, authenticated recovery/check-in, slot caps, consent/privacy controls and abuse protection.
+- Verify organiser KYC, fees, medal year/design, route approval and legal policies. Replace TEST-only fulfilment with a separately reviewed production flow; simply inserting live keys will not enable this preview.
+- An optional custom domain requires trusted-host/public-origin configuration and HTTPS. Update the Razorpay webhook URL and branding URLs when changing domains.
+- After the production gate is approved, use live keys and a **new live-mode webhook secret**, configure live event subscriptions, and verify a controlled live transaction.
 
 ## Scope
 
 This is the user-requested interactive demo extension to Phase 1, not completion of the original scaffold or registration phases. SQLite is the chosen demo database; PostgreSQL 16 remains the production plan unless revised. The existing HTML preview is retained rather than prematurely migrating the public site to React.
 
-Real registration, Razorpay webhooks/signatures, slot holds, formal migrations, full form validation/consents, admin roles, Turnstile, email/PDF/QR, legal review, full Tamil localization and production security/performance gates remain pending. The pledge counter and legal pages are still design placeholders. Do not expose the demo payment endpoints on a production deployment.
+Razorpay test webhooks and TEST PDF/email generation are implemented. Real registration, production slot holds, formal migrations, full consents, admin/check-in roles, Turnstile, QR/calendar delivery, legal approval and full Tamil localisation remain pending. Pledge counts and legal pages are placeholders. Do not expose simulator endpoints as a production registration service.
 
 See [design specification](docs/design.md) and [research](docs/research.md) for the larger phased plan.

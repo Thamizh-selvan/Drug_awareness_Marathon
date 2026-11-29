@@ -1,0 +1,171 @@
+import hashlib
+import hmac
+import json
+from pathlib import Path
+from secrets import token_hex
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+import pypdfium2
+import pytest
+import razorpay
+from sqlalchemy import create_engine, func, select
+
+from demo.app import create_app
+from demo.razorpay_payments import bibs
+
+
+@pytest.fixture
+def payment_site(tmp_path):
+    secret = token_hex(32)
+    key_secret = token_hex(32)
+    key_id = "rzp_test_" + token_hex(8)
+    gateway = Mock()
+    gateway.utility = razorpay.Client(auth=(key_id, key_secret)).utility
+    gateway.order.create.return_value = {"id": "order_" + token_hex(8), "amount": 25000, "currency": "INR"}
+    database = tmp_path / "payments.sqlite3"
+    with patch.dict("os.environ", {"RAZORPAY_KEY_ID": key_id, "RAZORPAY_KEY_SECRET": key_secret, "RAZORPAY_WEBHOOK_SECRET": secret, "RAZORPAY_TEST_AMOUNT_PAISE": "25000", "SMTP_HOST": "", "SMTP_FROM": ""}), patch("demo.razorpay_payments.razorpay.Client", return_value=gateway):
+        app = create_app(database)
+        with TestClient(app, headers={"X-Demo-Request": "1"}) as client:
+            client.get("/api/demo/config")
+            yield client, gateway, secret, key_secret, database
+
+
+def register(client):
+    payload = {"name": "Demo Test Runner", "email": "runner@example.com", "category": "3k", "shirt_size": "M", "request_key": str(uuid4()), "test_only": True}
+    response = client.post("/api/registrations", json=payload)
+    assert response.status_code == 201, response.text
+    return response.json(), payload
+
+
+def payment_event(order, kind="payment.captured", amount=25000):
+    return {"event": kind, "payload": {"payment": {"entity": {"id": "pay_test_fixture", "order_id": order["checkout"]["order_id"], "amount": amount, "currency": "INR", "status": "failed" if kind == "payment.failed" else "captured"}}}}
+
+
+def deliver(client, secret, event, identifier=None):
+    raw = json.dumps(event, ensure_ascii=False, indent=2).encode()
+    signature = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    return client.post("/api/webhooks/razorpay", content=raw, headers={"X-Razorpay-Event-Id": identifier or "evt_" + token_hex(8), "X-Razorpay-Signature": signature, "Content-Type": "application/json"})
+
+
+def test_orders_are_server_owned_and_idempotent(payment_site):
+    client, gateway, _, key_secret, _ = payment_site
+    order, payload = register(client)
+    again = client.post("/api/registrations", json=payload)
+    assert again.json()["id"] == order["id"]
+    assert gateway.order.create.call_count == 1
+    assert gateway.order.create.call_args.args[0]["amount"] == 25000
+    assert client.post("/api/registrations", json={**payload, "name": "Other Runner"}).status_code == 409
+    assert client.post("/api/registrations", json={**payload, "amount_paise": 1}).status_code == 422
+    assert client.post("/api/registrations", json={**payload, "test_only": False}).status_code == 422
+    assert key_secret not in json.dumps(order)
+    assert "rzp_test_" not in client.get("/api/event").text
+    assert "rzp_test_" not in client.get("/api/payments/config").text
+    assert client.get("/.env").status_code == 404
+
+
+def test_raw_signature_and_amount_are_required(payment_site):
+    client, _, secret, _, _ = payment_site
+    order, _ = register(client)
+    event = payment_event(order)
+    assert client.post("/api/webhooks/razorpay", json=event).status_code == 400
+    raw = json.dumps(event).encode()
+    signature = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    assert client.post("/api/webhooks/razorpay", content=raw + b" ", headers={"X-Razorpay-Signature": signature, "X-Razorpay-Event-Id": "evt_changed"}).status_code == 400
+    assert deliver(client, secret, payment_event(order, amount=1)).status_code == 200
+    assert client.get(f"/api/registrations/{order['id']}").json()["status"] == "PENDING"
+    assert client.get(f"/api/registrations/{order['id']}/bib.pdf").status_code == 409
+
+
+def test_capture_duplicate_paid_event_and_pdf(payment_site, caplog):
+    client, _, secret, _, database = payment_site
+    order, _ = register(client)
+    event = payment_event(order)
+    del client.headers['X-Demo-Request']
+    assert deliver(client, secret, event, "evt_capture").status_code == 200
+    assert deliver(client, secret, event, "evt_capture").json()["status"] == "duplicate"
+    assert deliver(client, secret, payment_event(order, "order.paid")).status_code == 200
+    status = client.get(f"/api/registrations/{order['id']}").json()
+    assert status["status"] == "CONFIRMED"
+    assert status["bib"].startswith("TEST-")
+    assert status["email_status"] == "disabled"
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(bibs)) == 1
+    engine.dispose()
+    response = client.get(f"/api/registrations/{order['id']}/bib.pdf")
+    assert response.status_code == 200
+    assert response.content.startswith(b"%PDF")
+    output = Path("artifacts/v2")
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "confirmed-test-bib.pdf").write_bytes(response.content)
+    with pypdfium2.PdfDocument(response.content) as pdf:
+        page = pdf[0]
+        text = page.get_textpage().get_text_range()
+        assert "CONFIRMED - TEST PAYMENT" in text
+        assert "3K: 3.4 km loop" in text
+        assert "Annamalai" in text
+        for width in (390, 1440):
+            directory = output / str(width)
+            directory.mkdir(exist_ok=True)
+            page.render(scale=width / page.get_width()).to_pil().save(directory / "confirmed-test-bib.png")
+    assert "runner@example.com" not in caplog.text
+    assert "Demo Test Runner" not in caplog.text
+
+
+def test_failed_retry_and_late_failure_do_not_downgrade_capture(payment_site):
+    client, _, secret, _, _ = payment_site
+    order, _ = register(client)
+    deliver(client, secret, payment_event(order, "payment.failed"))
+    assert client.get(f"/api/registrations/{order['id']}").json()["status"] == "FAILED"
+    deliver(client, secret, payment_event(order))
+    deliver(client, secret, payment_event(order, "payment.failed"))
+    assert client.get(f"/api/registrations/{order['id']}").json()["status"] == "CONFIRMED"
+
+
+def test_refund_before_capture_and_duplicate_refund(payment_site):
+    client, _, secret, _, _ = payment_site
+    order, _ = register(client)
+    event = {"event": "refund.processed", "payload": {"refund": {"entity": {"id": "rfnd_fixture", "payment_id": "pay_test_fixture", "amount": 25000, "status": "processed"}}}}
+    assert deliver(client, secret, event).status_code == 200
+    assert deliver(client, secret, event).status_code == 200
+    deliver(client, secret, payment_event(order))
+    assert client.get(f"/api/registrations/{order['id']}").json()["status"] == "REFUNDED"
+    assert client.get(f"/api/registrations/{order['id']}/bib.pdf").status_code == 409
+
+
+def test_private_status_pdf_and_missing_configuration(payment_site, tmp_path):
+    client, _, secret, _, _ = payment_site
+    order, _ = register(client)
+    deliver(client, secret, payment_event(order))
+    client.cookies.clear()
+    client.get("/api/demo/config")
+    assert client.get(f"/api/registrations/{order['id']}").status_code == 404
+    assert client.get(f"/api/registrations/{order['id']}/bib.pdf").status_code == 404
+    with patch.dict("os.environ", {"RAZORPAY_KEY_ID": "", "RAZORPAY_KEY_SECRET": "", "RAZORPAY_WEBHOOK_SECRET": ""}):
+        with TestClient(create_app(tmp_path / "disabled.sqlite3")) as disabled:
+            assert disabled.get("/api/payments/config").json()["enabled"] is False
+            assert disabled.post("/api/webhooks/razorpay", content=b"{}").status_code == 503
+
+
+def test_partial_refunds_do_not_double_count(payment_site):
+    client, _, secret, _, _ = payment_site
+    order, _ = register(client)
+    deliver(client, secret, payment_event(order))
+    event = {"event": "refund.processed", "payload": {"refund": {"entity": {"id": "rfnd_partial", "payment_id": "pay_test_fixture", "amount": 12500, "status": "processed"}}}}
+    deliver(client, secret, event)
+    deliver(client, secret, event)
+    assert client.get(f"/api/registrations/{order['id']}").json()["status"] == "PARTIALLY_REFUNDED"
+    event["payload"]["refund"]["entity"]["id"] = "rfnd_remainder"
+    deliver(client, secret, event)
+    assert client.get(f"/api/registrations/{order['id']}").json()["status"] == "REFUNDED"
+
+
+def test_missing_order_cannot_confirm_unfinished_order(payment_site):
+    client, gateway, secret, _, _ = payment_site
+    gateway.order.create.side_effect = TimeoutError()
+    payload = {"name": "Demo Runner", "email": "runner@example.com", "category": "3k", "shirt_size": "M", "request_key": str(uuid4()), "test_only": True}
+    assert client.post("/api/registrations", json=payload).status_code == 502
+    event = {"event": "payment.captured", "payload": {"payment": {"entity": {"id": "pay_without_order", "order_id": None, "amount": 25000, "currency": "INR", "status": "captured"}}}}
+    assert deliver(client, secret, event).json()["outcome"] == "unmatched_order_or_amount"

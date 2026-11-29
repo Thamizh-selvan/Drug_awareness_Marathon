@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from pathlib import Path
 import shutil
 import xml.etree.ElementTree as ET
@@ -13,24 +14,54 @@ brand = PUBLIC / "brand"
 routes = PUBLIC / "routes"
 brand.mkdir(parents=True, exist_ok=True)
 routes.mkdir(parents=True, exist_ok=True)
+medals = PUBLIC / "medal"
+medals.mkdir(parents=True, exist_ok=True)
+inputs = ROOT / "inputs/inputs_1"
 sources = {
-    "association-logo.png": "logo-32.png",
-    "logo-512.png": "7k.geojson",
-    "logo-192.png": "association-logo.png",
-    "logo-180.png": "favicon.ico",
-    "logo-32.png": "7k.gpx",
-    "favicon.ico": "logo-512.png",
+    "association-logo.png": "logo-32 (1).png",
+    "logo-512.png": "finisher-medal.webp",
+    "logo-192.png": "association-logo (1).png",
+    "logo-180.png": "favicon (1).ico",
+    "logo-32.png": "finisher-medal.jpg",
+    "favicon.ico": "logo-512 (1).png",
 }
-for target, source in sources.items():
-    shutil.copyfile(ROOT / "inputs" / source, brand / target)
+if inputs.exists():
+    for target, source in sources.items():
+        shutil.copyfile(inputs / source, brand / target)
+    shutil.copyfile(inputs / "3k.gpx", medals / "finisher-medal.jpg")
+    shutil.copyfile(inputs / "7k (1).gpx", medals / "finisher-medal.webp")
 namespace = "http://www.topografix.com/GPX/1/1"
 ET.register_namespace("", namespace)
-for category in config["routes"]:
-    shutil.copyfile(ROOT / f"{category}.geojson", routes / f"{category}.geojson")
-    document = ET.parse(ROOT / f"{category}.gpx")
+gpx_sources = {"3k": "README (1).md", "7k": "CLAUDE_CODE_PROMPT (1).md"}
+for category, route in config["routes"].items():
+    document = ET.parse(inputs / gpx_sources[category] if inputs.exists() else ROOT / f"{category}.gpx")
     document.getroot().set("creator", config["event"]["name_en"])
     document.find(f"{{{namespace}}}metadata/{{{namespace}}}name").text = f"{config['event']['name_en']} - {category.upper()}"
+    def coordinates(point):
+        return [float(point.attrib["lon"]), float(point.attrib["lat"]), float(point.findtext(f"{{{namespace}}}ele"))]
+    track = [coordinates(point) for point in document.findall(f".//{{{namespace}}}trkpt")]
+    expected = [route["start_finish"]["lng"], route["start_finish"]["lat"]]
+    if track[0][:2] != expected or track[-1][:2] != expected:
+        raise ValueError(f"{category} must close at its configured start_finish.")
+    if category == "7k" and inputs.exists():
+        data = json.loads((inputs / "event.update (1).yaml").read_text(encoding="utf-8"))
+    else:
+        features = [{"type": "Feature", "properties": {"name": f"{category.upper()} course", "distance_m": route["distance_m"], "elevation_gain_m": route["elevation_gain_m"], "start_equals_finish": True}, "geometry": {"type": "LineString", "coordinates": track}}]
+        for point in document.findall(f"{{{namespace}}}wpt"):
+            features.append({"type": "Feature", "properties": {"name": point.findtext(f"{{{namespace}}}name")}, "geometry": {"type": "Point", "coordinates": coordinates(point)}})
+        data = {"type": "FeatureCollection", "features": features}
+    line = next(feature for feature in data["features"] if feature["geometry"]["type"] == "LineString")
+    if line["geometry"]["coordinates"] != track:
+        raise ValueError(f"{category} GeoJSON and GPX coordinates disagree.")
+    for destination in (ROOT, routes):
+        (destination / f"{category}.geojson").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    document.write(ROOT / f"{category}.gpx", encoding="utf-8", xml_declaration=True)
     document.write(routes / f"{category}.gpx", encoding="utf-8", xml_declaration=True)
+for extension in ("jpg", "webp"):
+    with Image.open(medals / f"finisher-medal.{extension}") as image:
+        for width in (480, 768):
+            resized = image.resize((width, round(image.height * width / image.width)), Image.Resampling.LANCZOS)
+            resized.save(medals / f"finisher-medal-{width}.{extension}", quality=85)
 manifest = {
     "name": config["event"]["name_en"], "short_name": config["organiser"]["short_name"],
     "start_url": "/", "display": "standalone", "background_color": "#133c33", "theme_color": "#133c33",
@@ -41,8 +72,12 @@ canvas = Image.new("RGB", (1200, 630), "#133c33")
 draw = ImageDraw.Draw(canvas)
 draw.rectangle((0, 602, 1200, 630), fill="#d7263d")
 logo = Image.open(brand / "association-logo.png").convert("RGBA")
-logo.thumbnail((420, 420), Image.Resampling.LANCZOS)
-canvas.paste(logo, (48, 100), logo)
+logo.thumbnail((260, 260), Image.Resampling.LANCZOS)
+canvas.paste(logo, (30, 175), logo)
+with Image.open(medals / "finisher-medal.jpg") as medal:
+    from PIL import ImageOps
+    crop = ImageOps.fit(medal.convert("RGB"), (350, 574), centering=(0.5, 0.5))
+    canvas.paste(crop, (850, 28))
 
 
 def font(size):
@@ -57,15 +92,14 @@ lines = []
 line = ""
 for word in words:
     proposed = f"{line} {word}".strip()
-    if draw.textlength(proposed, font=font(64)) > 635 and line:
+    if draw.textlength(proposed, font=font(55)) > 480 and line:
         lines.append(line)
         line = word
     else:
         line = proposed
 lines.append(line)
-draw.multiline_text((510, 160), "\n".join(lines), font=font(64), fill="#ffc20e", spacing=12)
-from datetime import date
-draw.text((510, 350), date.fromisoformat(config["event"]["date"]).strftime("%d %b %Y"), font=font(36), fill="white")
-draw.text((510, 412), config["event"]["tagline_en"], font=font(27), fill="white")
+draw.multiline_text((325, 160), "\n".join(lines), font=font(55), fill="#ffc20e", spacing=12)
+draw.text((325, 370), date.fromisoformat(config["event"]["date"]).strftime("%d %b %Y"), font=font(32), fill="white")
+draw.text((325, 425), config["event"]["tagline_en"], font=font(25), fill="white")
 canvas.save(brand / "og-image.png", optimize=True)
-print("Copied original brand bytes, updated route metadata, built manifest and 1200x630 OG image.")
+print("Validated closed loops, recovered original assets, generated responsive medals and social image.")

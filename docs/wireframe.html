@@ -29,6 +29,7 @@
   <style>
     :root { --track: #d7263d; --gold: #ffc20e; --ink: #1a1a1a; --blue: #1e3a8a; --green: #2e7d32; --paper: #faf7f0; --line: #d8d8d8; }
     * { box-sizing: border-box; letter-spacing: 0; }
+    [hidden] { display: none !important; }
     body { margin: 0; color: white; background: #133c33; font: 16px/1.55 "Trebuchet MS", sans-serif; }
     .course-scene { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
     .course-position { position: fixed; top: 36px; right: 36px; z-index: 2; display: grid; gap: 4px; text-align: right; color: white; pointer-events: none; text-shadow: 0 2px 8px #000; }
@@ -72,7 +73,7 @@
     .subpage main > section, .subpage .track { display: none; }
     .subpage .shell { margin-left: 0; }
     .subpage main > section.active-page { display: block; }
-    body[data-page="home"] #association, body[data-page="home"] #legal { display: none; }
+    body[data-page="home"] #association, body[data-page="home"] #legal, body[data-page="home"] #volunteer { display: none; }
     .subpage .inner { width: 100%; max-width: 1180px; margin: auto; }
     #contact .inner { width: 95%; max-width: 1280px; }
     nav { display: flex; align-items: center; gap: 24px; }
@@ -141,9 +142,18 @@
     .route-point-key { flex: 0 0 28px; height: 28px; display: inline-grid; place-items: center; background: #102b23; border: 1px solid #a3b5ac; border-radius: 50%; font: bold 12px/1 monospace; }
     .route-status { min-height: 24px; font-size: 14px; margin: 12px 0; }
     .route-profile { margin: 20px 0; padding: 12px; background: #f4f8f5; color: #172d26; border-radius: 4px; }
-    .route-profile:empty { display: none; }
+    .route-profile:empty { visibility: hidden; height: 0; margin: 0; padding: 0; }
     .route-profile svg { width: 100%; height: 180px; display: block; }
+    .medal-card { position: relative; overflow: hidden; margin: 24px 0; max-width: 1024px; background: #102b23; border: 1px solid #a1b6ac; border-radius: 4px; }
+    .medal-card img { display: block; width: 100%; height: auto; aspect-ratio: 1024 / 559; object-fit: contain; }
+    .medal-card::after { content: ''; pointer-events: none; position: absolute; inset: -100%; background: linear-gradient(100deg, transparent 44%, #ffffff20 50%, transparent 56%); transform: translateX(-80%) rotate(-20deg); }
+    .medal-card.is-visible::after, .medal-card:hover::after { animation: medal-light 1.4s ease-out; }
+    @keyframes medal-light { to { transform: translateX(80%) rotate(-20deg); } }
+    @media (prefers-reduced-motion: reduce) { .medal-card::after { display: none; } }
     .registration { background: transparent; }
+    #test-registration { max-width: 520px; }
+    #test-confirmation img { display: block; width: 240px; max-width: 100%; height: auto; aspect-ratio: 1024 / 559; margin: 20px 0; }
+    #test-confirmation a { display: inline-flex; min-height: 44px; align-items: center; margin-right: 24px; }
     .bib-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
     .field { display: block; margin-bottom: 18px; }
     .field input, .field select { width: 100%; margin-top: 6px; min-height: 48px; border: 1px solid #9eb4a7; border-radius: 2px; padding: 10px 12px; background: #f5f8f4; color: var(--ink); font: inherit; }
@@ -248,7 +258,7 @@
       .lanes, .bib-layout, .community-grid { grid-template-columns: 1fr; gap: 24px; }
       .lanes { gap: 0; }
       .lane { padding: 20px 12px; grid-template-columns: 20px 48px 1fr; gap: 12px; }
-      .distance { font-size: 60px; }
+      .distance { font-size: 40px; }
       #route .inner { width: 100%; }
       .route-map { height: 380px; }
       .route-options label { padding: 12px 16px; }
@@ -335,6 +345,20 @@
         </article></div>
         <div class="demo-records" id="demo-records" hidden><h3>Your demo entries</h3><p class="demo-note">Saved for this browser session. No money is collected.</p><ol id="demo-history"></ol><button class="demo-button secondary" type="button" id="demo-clear">Clear my demo entries</button></div>
       </div></section>
+      <section id="test-checkout"><div class="inner">
+        <h2>Razorpay test checkout</h2><p class="status">Test mode only. Use fictional details. No real payment or valid race entry. Sample amount: <strong id="test-amount">--</strong>, not the event fee.</p>
+        <form id="test-registration"><label class="field">Test runner name<input name="test-name" required minlength="2" maxlength="120" autocomplete="off"></label>
+          <label class="field">Test email<input name="test-email" type="email" required maxlength="254" autocomplete="off" placeholder="runner@example.com"></label>
+          <label class="field">Category<select name="test-category">{% for category in data.categories %}<option value="{{ category.id }}">{{ category.label }}</option>{% endfor %}</select></label>
+          <label class="field">T-shirt size<select name="test-shirt" required><option value="">Choose size</option>{% for size in data.registration.tshirt_sizes %}<option>{{ size }}</option>{% endfor %}</select></label>
+          <label class="demo-consent"><input name="test-consent" type="checkbox" required><span>I consent to storing these fictional test details and receiving a test confirmation email when email delivery is configured.</span></label>
+          <button id="test-pay" class="demo-button" type="submit" disabled>Open Razorpay test checkout</button>
+        </form>
+        <p id="test-payment-status" role="status">Checking test checkout availability...</p>
+        <button id="test-refresh" class="route-fit" type="button" title="Refresh test payment status" aria-label="Refresh test payment status" hidden><img src="https://unpkg.com/lucide-static@0.468.0/icons/refresh-cw.svg" alt="" width="22" height="22"></button>
+        <button id="test-new" class="demo-button secondary" type="button">Start another test</button>
+        <div id="test-confirmation" hidden><h3>See you at the finish line</h3><p id="test-bib-number"></p><p>Confirmed TEST payment. This bib is not valid for race entry.</p><img src="{{ data.medal.image }}" alt="{{ data.medal.alt_en }}" width="240" height="131" loading="lazy"><a id="test-bib-download" hidden download>Download TEST bib PDF</a><a href="#medal">Your finisher medal</a><p id="test-email-state"></p></div>
+      </div></section>
       <section class="pledge" id="pledge"><div class="inner">
         <div class="section-heading"><h2>The pledge lap</h2><span class="marker">04 / 4K</span></div>
         <div class="mascot-story"><img src="mascot.svg" width="150" height="188" loading="lazy" alt="Hope, the drug-free community relay-baton mascot"><div><h3 data-copy="mascotName"></h3><p data-copy="mascotDescription"></p></div></div>
@@ -346,9 +370,15 @@
         <p class="prize-total" data-copy="prize"></p><p>Total prize pool. Category and award details soon.</p>
         <div class="podium" aria-label="Illustrative podium; award allocations not announced"><div><strong>02</strong><small>Details soon</small></div><div><strong>01</strong><small>Details soon</small></div><div><strong>03</strong><small>Details soon</small></div></div>
       </div></section>
+      <section id="medal"><div class="inner">
+        <h2>{{ data.medal.title_en }}</h2><p class="tamil" lang="ta">{{ data.medal.title_ta }}</p>
+        <figure class="medal-card"><picture><source type="image/webp" srcset="/medal/finisher-medal-480.webp 480w, /medal/finisher-medal-768.webp 768w, {{ data.medal.image }} 1024w" sizes="(max-width: 600px) 90vw, 740px"><img src="{{ data.medal.fallback }}" srcset="/medal/finisher-medal-480.jpg 480w, /medal/finisher-medal-768.jpg 768w, {{ data.medal.fallback }} 1024w" sizes="(max-width: 600px) 90vw, 740px" alt="{{ data.medal.alt_en }}" width="1024" height="559" loading="lazy"></picture></figure>
+        <p>{{ data.medal.caption_en }} <span lang="ta" class="tamil">{{ data.medal.caption_ta }}</span></p><p class="demo-note">{{ data.medal.disclaimer }}</p>
+      </div></section>
       <section id="faq"><div class="inner">
         <div class="section-heading"><h2>Before the start</h2><span class="marker">06 / 6K</span></div>
         <details><summary>When and where is the event?</summary><p data-copy="date"></p><p data-copy="venue"></p><p>Start and reporting times are to be announced.</p></details>
+        <details><summary>How long are the courses?</summary>{% for category, route in data.routes.items() %}<p>{{ category|upper }}: {{ '%.1f'|format(route.distance_m / 1000) }} km loop. <a href="https://www.openstreetmap.org/?mlat={{ route.start_finish.lat }}&mlon={{ route.start_finish.lng }}#map=17/{{ route.start_finish.lat }}/{{ route.start_finish.lng }}">Start &amp; finish: School ground (map link)</a></p>{% endfor %}</details>
         <details><summary>What is the entry fee, and can children join?</summary><p>Category fees, minimum ages and guardian requirements will be published before registration opens.</p></details>
         <details><summary>What is included with registration?</summary><p>Inclusions and bib collection arrangements are awaiting organiser confirmation.</p></details>
         <details><summary>What if payment succeeds but my bib is not ready?</summary><p>A bib is issued only after server confirmation. The registration page will show a pending state while payment is being confirmed.</p></details>
@@ -370,6 +400,7 @@
       </div></section>
       <section id="association" class="{% if page == 'about' %}active-page{% endif %}"><div class="inner"><h1>About the association</h1><div class="association-intro"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="160px" loading="lazy" width="160" height="160" alt="{{ organiser.logo_alt_en }}"><div><h2 data-org="name">{{ organiser.name_en }}</h2><p class="tamil" lang="ta">{{ organiser.name_ta }}</p><p>{{ organiser.affiliate }}</p><a href="{{ organiser.instagram_url }}">{{ organiser.instagram_label }}</a></div></div><p class="status">Association profile pending: the organisers will provide their approved introduction here.</p></div></section>
       <section id="legal" class="{% if page in ['terms', 'privacy', 'refund', 'pricing'] %}active-page{% endif %}"><div class="inner"><h1>{{ heading }}</h1><p>Organiser / merchant: <strong>{{ organiser.legal_name }}</strong></p><p class="status">Draft information. Real registration and payments are not open.</p>{% if page == 'pricing' %}<p>Category fees and inclusions will be published before registration opens. The simulator's sample amount is not an event fee.</p>{% elif page == 'privacy' %}<p>The demo stores a test name, category, shirt size and simulated payment outcome. Do not enter real participant or payment information. Use “Clear my demo entries” to remove your session's records. The full participant privacy policy is awaiting organiser review.</p>{% elif page == 'refund' %}<p>No real payment is collected by the demo. Refund eligibility, request windows and processing times for the event are awaiting organiser confirmation.</p>{% else %}<p>Eligibility, guardian consent, medical declarations, liability terms and event changes require organiser review before registration opens.</p>{% endif %}<div class="compact-contacts">{% for contact in contacts %}<a href="tel:{{ contact.phone }}">{{ contact.name_en }} · {{ contact.display_phone }}</a>{% endfor %}</div></div></section>
+      <section id="volunteer" class="{% if page == 'volunteer' %}active-page{% endif %}"><div class="inner"><h1>Volunteer course information</h1>{% for category, route in data.routes.items() %}<h2>{{ category|upper }}</h2><p>{{ category|upper }}: {{ '%.1f'|format(route.distance_m / 1000) }} km loop / {{ route.direction }}</p><p><a href="https://www.openstreetmap.org/?mlat={{ route.start_finish.lat }}&mlon={{ route.start_finish.lng }}#map=17/{{ route.start_finish.lat }}/{{ route.start_finish.lng }}">Start &amp; finish: School ground (map link)</a></p><p>Water: {{ route.water_km|join(' / ') }} km</p>{% endfor %}<p>Assignments and reporting times await organiser confirmation.</p></div></section>
     </main>
     <footer><div class="inner">
       <div class="footer-brand"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="64px" width="64" height="64" loading="lazy" alt="{{ organiser.logo_alt_en }}"><p><strong data-org="name">{{ organiser.name_en }}</strong><br><span data-copy="name">{{ event.name_en }}</span></p></div>
@@ -402,6 +433,7 @@
   <script src="route-profile.js" defer></script>
   <script src="route-map.js" defer></script>
   <script src="demo-checkout.js" defer></script>
+  <script src="razorpay-checkout.js" defer></script>
   <script>
     const copy = { ...window.wireframeCopy };
     document.querySelectorAll('[data-copy]').forEach(element => {
@@ -420,14 +452,14 @@
       input.checked = index === 0;
       const distance = document.createElement('span');
       distance.className = 'distance';
-      distance.textContent = category.distance;
+      distance.textContent = category.label;
       const unit = document.createElement('span');
       unit.className = 'unit';
-      unit.textContent = category.unit;
+      unit.textContent = 'CATEGORY';
       distance.append(unit);
       const info = document.createElement('span');
       const title = document.createElement('strong');
-      title.textContent = category.label;
+      title.textContent = `${category.label}: ${(window.publicEvent.routes[category.id].distance_m / 1000).toFixed(1)} km loop`;
       info.append(title);
       ['Fee: To be announced', 'Slots: To be announced', 'Minimum age: To be announced'].forEach(text => {
         const detail = document.createElement('small');

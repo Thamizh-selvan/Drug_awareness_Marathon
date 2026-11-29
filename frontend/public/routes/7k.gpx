@@ -1,18 +1,68 @@
 <?xml version='1.0' encoding='utf-8'?>
 <gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="Attur Run for Hope">
 <metadata><name>Attur Run for Hope - 7K</name></metadata>
-<wpt lat="11.644144" lon="78.543092"><ele>151.2</ele><name>START 7K</name></wpt>
-<wpt lat="11.641328" lon="78.542337"><ele>150.7</ele><name>FINISH (school ground)</name></wpt>
-<wpt lat="11.652458" lon="78.545242"><ele>157.4</ele><name>1 km</name></wpt>
-<wpt lat="11.660510" lon="78.549029"><ele>162.1</ele><name>2 km</name></wpt>
-<wpt lat="11.667940" lon="78.549079"><ele>171.0</ele><name>3 km</name></wpt>
-<wpt lat="11.665986" lon="78.543715"><ele>165.0</ele><name>4 km</name></wpt>
-<wpt lat="11.657659" lon="78.540984"><ele>162.1</ele><name>5 km</name></wpt>
-<wpt lat="11.649204" lon="78.541525"><ele>155.5</ele><name>6 km</name></wpt>
-<wpt lat="11.664722" lon="78.550595"><ele>166.5</ele><name>Water station (2.5 km)</name></wpt>
-<wpt lat="11.657659" lon="78.540984"><ele>162.1</ele><name>Water station (5.0 km)</name></wpt>
-<trk><name>7K course (7.000 km)</name><trkseg>
-<trkpt lat="11.644144" lon="78.543092"><ele>151.2</ele></trkpt>
+<wpt lat="11.641328" lon="78.542337"><ele>150.7</ele><name>START / FINISH (school ground)</name></wpt>
+<wpt lat="11.650029" lon="78.543628"><ele>153.8</ele><name>1 km</name></wpt>
+<wpt lat="11.657685" lon="78.548213"><ele>157.5</ele><name>2 km</name></wpt>
+<wpt lat="11.666214" lon="78.550919"><ele>169.2</ele><name>3 km</name></wpt>
+<wpt lat="11.668896" lon="78.544273"><ele>171.2</ele><name>4 km</name></wpt>
+<wpt lat="11.660519" lon="78.541769"><ele>166.6</ele><name>5 km</name></wpt>
+<wpt lat="11.652042" lon="78.541259"><ele>157.4</ele><name>6 km</name></wpt>
+<wpt lat="11.644005" lon="78.541388"><ele>154.9</ele><name>7 km</name></wpt>
+<wpt lat="11.661900" lon="78.549672"><ele>162.9</ele><name>Water station (2.5 km)</name></wpt>
+<wpt lat="11.660519" lon="78.541769"><ele>166.6</ele><name>Water station (5.0 km)</name></wpt>
+<trk><name>7K loop (7.33 km)</name><trkseg>
+<trkpt lat="11.641328" lon="78.542337"><ele>150.7</ele></trkpt>
+<trkpt lat="11.641391" lon="78.542350"><ele>151.4</ele></trkpt>
+<trkpt lat="11.641462" lon="78.542363"><ele>151.7</ele></trkpt>
+<trkpt lat="11.641548" lon="78.542367"><ele>151.4</ele></trkpt>
+<trkpt lat="11.641595" lon="78.542373"><ele>151.5</ele></trkpt>
+<trkpt lat="11.641682" lon="78.542390"><ele>151.4</ele></trkpt>
+<trkpt lat="11.641764" lon="78.542402"><ele>151.5</ele></trkpt>
+<trkpt lat="11.641849" lon="78.542403"><ele>151.4</ele></trkpt>
+<trkpt lat="11.641934" lon="78.542408"><ele>151.2</ele></trkpt>
+<trkpt lat="11.642026" lon="78.542404"><ele>151.0</ele></trkpt>
+<trkpt lat="11.642073" lon="78.542401"><ele>150.7</ele></trkpt>
+<trkpt lat="11.642122" lon="78.542397"><ele>150.7</ele></trkpt>
+<trkpt lat="11.642171" lon="78.542390"><ele>150.7</ele></trkpt>
+<trkpt lat="11.642220" lon="78.542382"><ele>150.3</ele></trkpt>
+<trkpt lat="11.642272" lon="78.542375"><ele>150.2</ele></trkpt>
+<trkpt lat="11.642322" lon="78.542372"><ele>150.3</ele></trkpt>
+<trkpt lat="11.642371" lon="78.542369"><ele>150.3</ele></trkpt>
+<trkpt lat="11.642419" lon="78.542368"><ele>150.4</ele></trkpt>
+<trkpt lat="11.642468" lon="78.542374"><ele>150.2</ele></trkpt>
+<trkpt lat="11.642517" lon="78.542386"><ele>150.1</ele></trkpt>
+<trkpt lat="11.642566" lon="78.542401"><ele>150.1</ele></trkpt>
+<trkpt lat="11.642618" lon="78.542415"><ele>150.0</ele></trkpt>
+<trkpt lat="11.642672" lon="78.542432"><ele>150.1</ele></trkpt>
+<trkpt lat="11.642726" lon="78.542449"><ele>150.1</ele></trkpt>
+<trkpt lat="11.642778" lon="78.542468"><ele>149.8</ele></trkpt>
+<trkpt lat="11.642831" lon="78.542488"><ele>149.8</ele></trkpt>
+<trkpt lat="11.642882" lon="78.542508"><ele>149.8</ele></trkpt>
+<trkpt lat="11.642934" lon="78.542525"><ele>149.7</ele></trkpt>
+<trkpt lat="11.642985" lon="78.542544"><ele>149.7</ele></trkpt>
+<trkpt lat="11.643035" lon="78.542564"><ele>149.7</ele></trkpt>
+<trkpt lat="11.643085" lon="78.542583"><ele>149.7</ele></trkpt>
+<trkpt lat="11.643135" lon="78.542604"><ele>149.9</ele></trkpt>
+<trkpt lat="11.643188" lon="78.542624"><ele>150.1</ele></trkpt>
+<trkpt lat="11.643242" lon="78.542648"><ele>150.2</ele></trkpt>
+<trkpt lat="11.643291" lon="78.542674"><ele>150.3</ele></trkpt>
+<trkpt lat="11.643344" lon="78.542701"><ele>150.3</ele></trkpt>
+<trkpt lat="11.643394" lon="78.542727"><ele>150.2</ele></trkpt>
+<trkpt lat="11.643449" lon="78.542757"><ele>150.4</ele></trkpt>
+<trkpt lat="11.643502" lon="78.542786"><ele>150.5</ele></trkpt>
+<trkpt lat="11.643558" lon="78.542814"><ele>150.6</ele></trkpt>
+<trkpt lat="11.643612" lon="78.542842"><ele>150.8</ele></trkpt>
+<trkpt lat="11.643661" lon="78.542870"><ele>150.9</ele></trkpt>
+<trkpt lat="11.643712" lon="78.542893"><ele>150.7</ele></trkpt>
+<trkpt lat="11.643762" lon="78.542917"><ele>150.7</ele></trkpt>
+<trkpt lat="11.643811" lon="78.542942"><ele>150.9</ele></trkpt>
+<trkpt lat="11.643862" lon="78.542967"><ele>151.0</ele></trkpt>
+<trkpt lat="11.643914" lon="78.542992"><ele>150.9</ele></trkpt>
+<trkpt lat="11.643966" lon="78.543015"><ele>151.2</ele></trkpt>
+<trkpt lat="11.644019" lon="78.543038"><ele>151.2</ele></trkpt>
+<trkpt lat="11.644072" lon="78.543062"><ele>151.2</ele></trkpt>
+<trkpt lat="11.644126" lon="78.543084"><ele>151.2</ele></trkpt>
 <trkpt lat="11.644181" lon="78.543108"><ele>151.3</ele></trkpt>
 <trkpt lat="11.644239" lon="78.543131"><ele>151.4</ele></trkpt>
 <trkpt lat="11.644298" lon="78.543149"><ele>151.1</ele></trkpt>

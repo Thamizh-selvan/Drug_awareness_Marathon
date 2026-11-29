@@ -7,6 +7,7 @@
   const routeConfig = window.publicEvent.routes;
   let map;
   let layer;
+  let directionMarker;
   let library;
   let requestNumber = 0;
   let selected = '3k';
@@ -47,8 +48,7 @@
   }
 
   function pointSymbol(name, index) {
-    if (/^start/i.test(name)) return 'S';
-    if (/^finish/i.test(name)) return 'F';
+    if (/^start\s*\/\s*finish/i.test(name)) return '\u{1F3C1}';
     if (/water/i.test(name)) return 'W';
     return name.match(/^(\d+)\s*km/i)?.[1] || String(index + 1);
   }
@@ -70,6 +70,7 @@
     document.getElementById('route-profile').replaceChildren();
     fit.disabled = true;
     if (layer) { layer.remove(); layer = null; }
+    directionMarker?.remove();
     container.dataset.route = '';
     for (const format of ['gpx', 'geojson']) {
       const link = document.getElementById(`route-${format}`);
@@ -88,8 +89,8 @@
     const line = data.features.find(feature => feature.geometry?.type === 'LineString');
     const metadata = line.properties || {};
     document.getElementById('route-direction').textContent = routeConfig[category].direction;
-    document.getElementById('route-title').textContent = metadata.name || `${category.toUpperCase()} course`;
-    document.getElementById('route-distance').textContent = Number.isFinite(metadata.distance_m) ? `${(metadata.distance_m / 1000).toFixed(3)} km` : 'Not supplied';
+    document.getElementById('route-title').textContent = `${category.toUpperCase()}: ${(routeConfig[category].distance_m / 1000).toFixed(1)} km loop`;
+    document.getElementById('route-distance').textContent = `${(routeConfig[category].distance_m / 1000).toFixed(1)} km loop`;
     document.getElementById('route-elevation').textContent = Number.isFinite(metadata.elevation_gain_m) ? `${metadata.elevation_gain_m} m` : 'Not supplied';
     const checkpoints = data.features.filter(feature => feature.geometry?.type === 'Point');
     checkpoints.forEach((feature, index) => {
@@ -118,17 +119,17 @@
         }).addTo(map);
         new ResizeObserver(() => { map.invalidateSize({ pan: false }); fitRoute(); renderProfile(); }).observe(container);
       }
-      const background = (otherData?.features || []).filter(feature => feature.geometry?.type === 'LineString').map(feature => ({ ...feature, properties: { ...feature.properties, background: true } }));
+      const background = (otherData?.features || []).filter(feature => feature.geometry?.type === 'LineString' || /^start\s*\/\s*finish/i.test(feature.properties?.name || '')).map(feature => ({ ...feature, properties: { ...feature.properties, background: true } }));
       layer = leaflet.geoJSON({ type: 'FeatureCollection', features: [...background, ...data.features] }, {
         style: feature => feature.properties?.background ? { color: colors[otherCategory], weight: 4, opacity: 0.3, dashArray: '6 6' } : { color: colors[category], weight: 5, opacity: 0.95 },
         pointToLayer(feature, position) {
-          const name = feature.properties?.name || 'Checkpoint';
-          const icon = text(pointSymbol(name, checkpoints.indexOf(feature)));
+          const name = `${feature.properties?.background ? otherCategory.toUpperCase() + ' ' : ''}${feature.properties?.name || 'Checkpoint'}`;
+          const icon = text(pointSymbol(feature.properties?.name || '', checkpoints.indexOf(feature)));
           icon.className = 'route-pin';
           icon.style.backgroundColor = /water/i.test(name) ? '#076b62' : colors[category];
           const marker = leaflet.marker(position, {
             icon: leaflet.divIcon({ html: icon, className: '', iconSize: [28, 28], iconAnchor: [14, 14] }),
-            title: name, alt: name, keyboard: true
+            title: name, alt: name, keyboard: true, opacity: feature.properties?.background ? 0.6 : 1
           }).bindTooltip(text(name), { direction: 'top', offset: [0, -12] }).bindPopup(text(name));
           marker.on('add', () => marker.getElement()?.setAttribute('aria-label', name));
           return marker;
@@ -138,6 +139,18 @@
       container.dataset.route = category;
       fit.disabled = false;
       fitRoute();
+      const arrowIndex = Math.floor(line.geometry.coordinates.length * 0.35);
+      const arrowFrom = line.geometry.coordinates[arrowIndex];
+      const arrowTo = line.geometry.coordinates[arrowIndex + 1];
+      const originPoint = map.latLngToLayerPoint([arrowFrom[1], arrowFrom[0]]);
+      const nextPoint = map.latLngToLayerPoint([arrowTo[1], arrowTo[0]]);
+      const angle = Math.atan2(nextPoint.y - originPoint.y, nextPoint.x - originPoint.x) * 180 / Math.PI + 90;
+      const arrow = document.createElement('img');
+      arrow.src = 'https://unpkg.com/lucide-static@0.468.0/icons/arrow-up.svg';
+      arrow.alt = 'Running direction';
+      arrow.width = 28; arrow.height = 28;
+      arrow.style.cssText = `transform:rotate(${angle}deg);background:white;border-radius:50%;border:2px solid ${colors[category]}`;
+      directionMarker = leaflet.marker([arrowFrom[1], arrowFrom[0]], { icon: leaflet.divIcon({ html: arrow, className: '', iconSize: [28, 28], iconAnchor: [14, 14] }), title: 'Running direction', alt: 'Running direction' }).addTo(map);
       renderProfile = () => window.renderRouteProfile(line, routeConfig[category], leaflet, colors[category]);
       renderProfile();
       status.textContent = tileFailure ? 'Street tiles are unavailable. Course data and downloads remain available.' : `${metadata.name || category.toUpperCase()} loaded. ${checkpoints.length} marked checkpoints.`;

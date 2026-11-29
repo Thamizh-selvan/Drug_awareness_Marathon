@@ -10,6 +10,8 @@ from uuid import UUID, uuid4
 
 import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
+from dotenv import load_dotenv
+from demo.razorpay_payments import install_payments, payment_metadata
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -65,6 +67,7 @@ class DemoPayment(BaseModel):
 
 
 def create_app(database_path: Path | None = None) -> FastAPI:
+    load_dotenv(ROOT / ".env", override=False)
     render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip().lower()
     if render_host and not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.onrender\.com", render_host):
         raise ValueError("RENDER_EXTERNAL_HOSTNAME must be the assigned onrender.com hostname.")
@@ -86,6 +89,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         with engine.begin() as connection:
             connection.exec_driver_sql("PRAGMA journal_mode=WAL")
         metadata.create_all(engine)
+        payment_metadata.create_all(engine)
         yield
         engine.dispose()
 
@@ -97,7 +101,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def demo_request_checks(request: Request, call_next):
-        if request.method not in {"GET", "HEAD"}:
+        if request.method not in {"GET", "HEAD"} and request.url.path != "/api/webhooks/razorpay":
             origin = request.headers.get("origin")
             expected_origin = public_origin or str(request.base_url).rstrip("/")
             if (origin is not None or public_origin) and origin != expected_origin:
@@ -223,6 +227,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     @application.get("/privacy", response_class=HTMLResponse)
     @application.get("/refund", response_class=HTMLResponse)
     @application.get("/pricing", response_class=HTMLResponse)
+    @application.get("/volunteer", response_class=HTMLResponse)
     def index(request: Request):
         event = config["event"]
         organiser = config["organiser"]
@@ -244,7 +249,9 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             "startDate": event["date"], "url": origin + "/", "image": origin + "/brand/og-image.png",
             "location": {"@type": "Place", "name": event["venue"]},
             "organizer": {"@type": "SportsOrganization", "name": organiser["name_en"], "logo": origin + organiser["logo"], "sameAs": [organiser["instagram_url"]]},
+            "description": "; ".join(f"{category.upper()}: {route['distance_m'] / 1000:.1f} km loop" for category, route in config["routes"].items()),
         }
+        headings["volunteer"] = "Volunteer course information"
         return templates.get_template("wireframe.html").render(
             data=settings.public(), event=event, organiser=organiser, contacts=config["contacts"],
             copy=copy, page=page, heading=headings[page], origin=origin, structured=structured,
@@ -261,11 +268,13 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         return FileResponse(path, media_type=media_type, filename=filename)
 
     application.mount("/brand", StaticFiles(directory=ROOT / "frontend/public/brand"), name="brand")
+    application.mount("/medal", StaticFiles(directory=ROOT / "frontend/public/medal"), name="medal")
 
     @application.get("/manifest.webmanifest")
     def manifest():
         return FileResponse(ROOT / "frontend/public/manifest.webmanifest", media_type="application/manifest+json")
 
+    install_payments(application, engine, config, public_origin or "http://127.0.0.1:8787", owner_hash, limiter)
     application.mount("/", StaticFiles(directory=ROOT / "docs"), name="preview")
     return application
 

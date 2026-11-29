@@ -23,4 +23,12 @@
   }
   button.addEventListener('click', () => { tamil = !tamil; renderLanguage(); });
   window.addEventListener('demo-event-loaded', renderLanguage);
+  const medal = document.querySelector('.medal-card');
+  if (medal) {
+    medal.addEventListener('animationend', () => medal.classList.remove('is-visible'), { once: true });
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) { medal.classList.add('is-visible'); observer.disconnect(); }
+    }, { threshold: 0.3 });
+    observer.observe(medal);
+  }
 })();
