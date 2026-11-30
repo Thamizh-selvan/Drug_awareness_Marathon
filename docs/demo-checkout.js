@@ -50,6 +50,7 @@
   function showBib(order) {
     document.getElementById('runner-name').value = order.name;
     document.getElementById('shirt-size').value = order.shirt_size;
+    document.getElementById('runner-phone').value = (order.phone || '').replace(/^\+91/, '');
     const lane = [...document.querySelectorAll('input[name="category"]')].find(input => input.value === order.category);
     if (lane) {
       lane.checked = true;
@@ -118,6 +119,7 @@
     requestKey ||= crypto.randomUUID();
     submittedPayload ||= {
       name: document.getElementById('runner-name').value.trim(),
+      phone: '+91' + document.getElementById('runner-phone').value.trim(),
       category: document.querySelector('input[name="category"]:checked').value,
       shirt_size: document.getElementById('shirt-size').value,
       request_key: requestKey,
@@ -200,8 +202,13 @@
         categories: event.categories.map(category => ({ id: category.id, label: category.label, distance: String(category.distance_km), unit: 'KM' }))
       } }));
       const config = await api('/api/demo/config');
-      availability.textContent = `Sample amount: ${money(config.amount_paise, config.currency)}. Not the event fee. No real charge.`;
-      if (config.ephemeral_storage) availability.textContent += ' Test names only. Saved entries may disappear when this free demo sleeps, restarts or redeploys.';
+      const updateAmount = () => {
+        const category = document.querySelector('input[name="category"]:checked').value;
+        availability.textContent = `Test amount: ${money(config.amounts_paise[category], config.currency)}. No real charge.`;
+        if (config.ephemeral_storage) availability.textContent += ' Test details only. Saved entries may disappear when this free demo sleeps, restarts or redeploys.';
+      };
+      document.getElementById('lane-options').addEventListener('change', updateAmount);
+      updateAmount();
       await history();
       start.disabled = false;
     } catch {

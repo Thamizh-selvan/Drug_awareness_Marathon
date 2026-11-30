@@ -39,13 +39,13 @@ Local tests cover Render-style request handling. A live deployment and public UR
 
 ## Try The Checkout
 
-1. Choose a lane, enter a fictional name and shirt size, and acknowledge the demo notice.
+1. Choose a lane, enter a fictional name and a 10-digit Indian mobile number, select a shirt size, and acknowledge the demo notice.
 2. Select **Try demo checkout**. The server saves an entry and a pending simulated payment.
 3. Choose **Simulate success**, **Simulate failure**, or **Cancel demo payment**. No card, UPI ID, gateway keys or actual payment details are requested.
 4. Success produces a visibly prefixed `DEMO-` bib. Failure/cancellation never produces a bib. Every result remains labelled as a simulation.
 5. Close/reopen a pending checkout, or use **Resume demo** in the saved-entry list. Reload to see persistence. Completed simulations cannot be changed; start another demo to try a different outcome.
 
-The sample INR 250 amount is under `demo.amount_paise` in YAML. It is **not** an event entry fee; real category fees remain TBD. Client-supplied amounts are rejected. Event facts are read from validated YAML and supplied to the server-rendered page and `/api/event`; the browser's branding translations use that same config.
+Category prices are **3K: INR 250** and **7K: INR 300**, controlled by `categories[].fee_inr` in YAML for both checkout paths. Payments remain test-only, not valid race entries. Shirt sizes are the even-numbered sizes **28 through 50**. The browser collects ten mobile digits; the API requires `+91` followed by a valid ten-digit Indian mobile number. Client-supplied amounts are rejected. Event facts are read from validated YAML and supplied to the server-rendered page and `/api/event`; the browser's branding translations use that same config.
 
 ## Branding And Content
 
@@ -81,18 +81,44 @@ When the input package is absent, the builder can use the existing root routes a
 - Confirm Instagram: configured `adhithakarikaln_aura`; the poster spells `adhithakarikalan_aura`.
 - Confirm school-ground venue coordinates and course start/finish locations with the organiser.
 - Confirm the association's legal name against Razorpay KYC before any real payment integration.
-- Supply the start time, real fees, registration dates, inclusions and approved legal policies.
+- Supply the start time, registration dates, inclusions and approved legal policies; reconfirm category fees before opening real registration.
 - TODO: supply an updated `assets/poster.jpg`. The old event-title poster is not displayed.
 
 ## Local Data
 
-SQLite creates `demo.sqlite3` outside the public directory. Simulator tables retain fictional name, category, shirt size and outcome. The separate test-payment tables also retain the test email, provider order/payment IDs, webhook event IDs/body hashes, refunds, bib sequence and confirmation jobs/PDFs. No card details, gateway secrets or participant phone numbers are stored. Application webhook logs contain only event types and outcomes.
+SQLite creates `demo.sqlite3` outside the public directory. Simulator tables retain fictional name, phone, category, shirt size and outcome. The separate test-payment tables also retain the test email, provider order/payment IDs, webhook event IDs/body hashes, refunds, bib sequence and confirmation jobs/PDFs. Name, email and phone prefill Razorpay checkout. No card details or gateway secrets are stored in the database. Application webhook logs contain only event types and outcomes. Startup adds missing phone columns to existing demo databases without deleting records; older rows retain an empty phone and their historical shirt size.
 
 A random httpOnly, SameSite browser cookie scopes entry access. Its lifetime is 24 hours; expiry removes access, not the underlying database records. The cookie is not Secure on loopback HTTP and is Secure when the Render hostname is configured. This is not production authentication.
 
 **Clear my demo entries** deletes simulator records only. **Start another test** resets the checkout form, not saved Razorpay test records. To reset all local test data, stop the server first and remove the demo SQLite file and any associated WAL/SHM files. Database files, `.venv`, `.env` and bytecode are git-ignored. Do not enter real participant data.
 
 The simulator shows the latest 10 session entries. Request keys, serialized SQLite writes and unique constraints prevent duplicate order creation, webhook processing and bib assignment while the database exists. There are no production slot holds or verified race-entry claims.
+
+## Administrator Access
+
+Open **http://127.0.0.1:8787/admin**. Access is disabled until a valid `ADMIN_PASSWORD_HASH` is configured. There is no default password, public signup or password-reset endpoint.
+
+Generate a cryptographically random 43-character password locally:
+
+```powershell
+& .venv/Scripts/python.exe scripts/configure-admin.py
+```
+
+The setup command preserves other `.env` settings and adds an Argon2id hash, not a plaintext password. It writes the generated password to `.env.admin-credentials.json`, outside the public directory and ignored by Git. On Windows this file is restricted to the current account; on other systems it is created with mode 0600. Open it privately, put the password in a password manager, then delete the temporary credentials file. Never paste its contents into chat, tickets, source control or email. Restart the server after setup. Environment variables take precedence over `.env`.
+
+For an intentional password reset, run the same command with `--rotate` and restart **all** app instances. This invalidates old sessions. The command otherwise refuses to replace existing credentials. To disable admin access, set `ADMIN_PASSWORD_HASH` to an empty value and restart. On Render, enter only the generated hash in the service's private Environment settings and redeploy/restart; never upload the credentials file. These local admin changes are not deployed automatically.
+
+The read-only workspace combines Razorpay TEST and simulator records, including participant name, phone, email where collected, category, shirt size, amount, status, bib, registration time, provider references, refunded amount, and confirmation email/PDF state. Search names, contacts, bibs and IDs; filter by source, category, payment status and shirt size. Historical records may have blank phone numbers or letter-based sizes. No edit, delete, refund or payment-confirmation commands are exposed to this administrator.
+
+**Export Excel** downloads a genuine `.xlsx` workbook containing all matching records, not just the current page, up to 10,000 rows. Narrow the filters for larger datasets. Phone numbers remain text and participant input cannot become spreadsheet formulas. Exports contain personal information: restrict access, keep them off public/shared folders and delete them according to the organiser's retention policy. Exports are not encrypted by this app.
+
+Security controls include Argon2id password hashing, hashed opaque session tokens stored server-side, HttpOnly/SameSite=Strict cookies, hosted Secure cookies, 15-minute idle and 8-hour absolute expiry, server-side logout, password-rotation invalidation, strict same-origin login/logout/export checks, CSRF tokens, parameterized queries, escaped participant text, no-store responses, anti-framing and a self-only admin Content Security Policy. Participant data and credentials are not put in browser localStorage. Administrator logs contain actions/counts, not passwords or participant details.
+
+Login attempts are limited to five per connection IP and twenty total in 15 minutes, including successful attempts. Counters persist in SQLite across normal local process restarts; waiting 15 minutes restores access. The limiter deliberately ignores untrusted forwarded-IP headers. Behind Render's proxy, testers may share the same connection-IP limit. A global limit also lets an attacker temporarily deny new logins; it is not a replacement for upstream abuse protection.
+
+**Before public use with real participant data:** require HTTPS and an MFA-protected identity-aware proxy or equivalent managed administrator identity, add edge rate limits, durable storage/backups, monitoring and access review, and obtain an independent security review. This is one shared administrator account, not individual administrator roles or an "unbreakable" system. Keep the single-worker preview configuration. Render Free's ephemeral SQLite also loses sessions, counters and registrations when its filesystem is replaced. The overall application remains TEST-only.
+
+Admin backend tests cover authentication, origin/CSRF rejection, idle/absolute expiry, password rotation, persistent throttling, hosted cookies/headers, filtered exports, formula injection and fail-closed configuration. The browser test uses synthetic API fixtures to check login, filtering, details, literal HTML-like names, downloads, logout, expired-session cleanup and mobile/desktop layout. Screenshots are under `artifacts/admin`.
 
 ## Course Maps
 
@@ -141,7 +167,7 @@ Final endpoint after deployment: **https://track-demo-preview.onrender.com/api/w
 
 FastAPI serves pages and APIs together; no separate frontend proxy is required. Only this webhook path bypasses browser-origin/demo-header checks, and it requires the SDK's raw-body signature verification. Missing configuration returns 503; invalid signatures return 400. The body is bounded to 256 KiB.
 
-Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` in local `.env` or Render's Environment settings. Only test-prefixed key IDs enable checkout. `RAZORPAY_TEST_AMOUNT_PAISE` defaults to the explicitly labelled INR 250 sample, not an approved race fee. Only the public key ID reaches the browser, in the `/api/registrations` response; secrets remain server-side.
+Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` in local `.env` or Render's Environment settings. Only test-prefixed key IDs enable checkout. Category prices come from YAML; the old `RAZORPAY_TEST_AMOUNT_PAISE` variable is ignored and can be removed from existing environment settings. Only the public key ID reaches the browser, in the `/api/registrations` response; secrets remain server-side.
 
 Checkout's `name`, `description`, `image`, `key` and `order_id` options match [Standard Checkout documentation](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/). The browser callback only starts status polling. Matching captured-payment webhooks are the authority for confirmation.
 
@@ -150,6 +176,21 @@ Supported events: `payment.captured`, `payment.failed`, `order.paid`, `refund.pr
 Confirmation jobs and PDFs are stored in SQLite. Background work happens after the webhook response, and pending PDF work retries when the owner checks status. Optional SMTP uses STARTTLS and `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`. Without SMTP, PDF downloads still work and email status is `disabled`. Delivery failures/ambiguous sends require operator review; there is no claim of exactly-once SMTP delivery. Durable workers/retries remain a go-live requirement.
 
 ### Test Checklist
+
+The opt-in local smoke test uses actual Razorpay **test** Orders and mock-bank successes for both categories. Start the local server on port 8787 with test keys and SMTP disabled, then run:
+
+```powershell
+$env:RAZORPAY_SMOKE = '1'
+try {
+	& .\node_modules\.bin\playwright.cmd test --grep sandbox
+} finally {
+	Remove-Item Env:RAZORPAY_SMOKE
+}
+```
+
+This creates test registrations and sandbox payments; normal Playwright runs skip it. The helper [local webhook smoke test](scripts/smoke-local-webhook.py) verifies captured payment details through Razorpay's authenticated API, then replays a signed event to localhost. It also checks tamper rejection and duplicate handling. **This is not evidence of Razorpay-to-localhost webhook delivery.** Do not expose localhost or change the hosted webhook merely to run this test.
+
+Verified on 2026-11-30: actual sandbox captures at INR 250 / size 28 and INR 300 / size 50; local signed replay produced persistent `TEST-` bibs and downloadable PDFs. Evidence is under `artifacts/smoke/results.json`, with checkout/confirmation screenshots and per-category PDFs. SMTP was disabled; actual hosted webhook delivery remains a separate gate.
 
 1. Enter test credentials directly in Render and restart/deploy. Never paste secrets into chat or source.
 2. In Razorpay **Test Mode**, add the endpoint above, set the same webhook secret, and subscribe to all four supported events.
@@ -171,6 +212,6 @@ Confirmation jobs and PDFs are stored in SQLite. Background work happens after t
 
 This is the user-requested interactive demo extension to Phase 1, not completion of the original scaffold or registration phases. SQLite is the chosen demo database; PostgreSQL 16 remains the production plan unless revised. The existing HTML preview is retained rather than prematurely migrating the public site to React.
 
-Razorpay test webhooks and TEST PDF/email generation are implemented. Real registration, production slot holds, formal migrations, full consents, admin/check-in roles, Turnstile, QR/calendar delivery, legal approval and full Tamil localisation remain pending. Pledge counts and legal pages are placeholders. Do not expose simulator endpoints as a production registration service.
+Razorpay test webhooks, TEST PDF/email generation and a read-only password-protected administrator workspace are implemented. Real registration, production slot holds, formal migrations, full consents, individual admin/check-in roles, Turnstile, QR/calendar delivery, legal approval and full Tamil localisation remain pending. Pledge counts and legal pages are placeholders. Do not expose simulator endpoints as a production registration service.
 
 See [design specification](docs/design.md) and [research](docs/research.md) for the larger phased plan.

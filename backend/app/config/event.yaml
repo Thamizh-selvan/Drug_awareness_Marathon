@@ -18,19 +18,19 @@ categories:
   - id: "3k"
     label: "3K"
     distance_km: 3.4
-    fee_inr: TBD
+    fee_inr: 250
     slot_cap: TBD
     min_age: TBD
   - id: "7k"
     label: "7K"
     distance_km: 7.33
-    fee_inr: TBD
+    fee_inr: 300
     slot_cap: TBD
     min_age: TBD
 registration:
   opens_at: TBD
   closes_at: TBD
-  tshirt_sizes: [XS, S, M, L, XL, XXL]
+  tshirt_sizes: ['28', '30', '32', '34', '36', '38', '40', '42', '44', '46', '48', '50']
   refund_window_days: TBD
 demo:
   amount_paise: 25000

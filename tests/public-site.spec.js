@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 
 test('all public pages use the configured brand and named contacts', async ({ page, request }) => {
   const config = await (await request.get('/api/event')).json();
@@ -21,7 +22,8 @@ test('all public pages use the configured brand and named contacts', async ({ pa
 test('simulated checkout still issues only a demo bib', async ({ page }) => {
   await page.goto('/');
   await page.locator('#runner-name').fill('Demo Rebrand Check');
-  await page.locator('#shirt-size').selectOption('M');
+  await page.locator('#runner-phone').fill('9000090000');
+  await page.locator('#shirt-size').selectOption('28');
   await page.locator('#demo-consent').check();
   await page.locator('#demo-start').click();
   await page.locator('[data-outcome="success"]').click();
@@ -70,8 +72,12 @@ test('capture branded views and check both routes at mobile and desktop sizes', 
 test('test checkout waits for server confirmation, not the SDK callback', async ({ page }) => {
   const identifier = '00000000-0000-4000-8000-000000000001';
   let confirmed = false;
-  await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: true, test_only: true, amount_paise: 25000, currency: 'INR' } }));
-  await page.route('**/api/registrations', route => route.fulfill({ json: { id: identifier, status: 'PENDING', checkout: { order_id: 'order_browser_fixture', name: 'Test organiser' } } }));
+  let submitted;
+  await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: true, test_only: true, amount_paise: 25000, amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR' } }));
+  await page.route('**/api/registrations', route => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ json: { id: identifier, status: 'PENDING', checkout: { order_id: 'order_browser_fixture', name: 'Test organiser', amount: 30000 } } });
+  });
   await page.route(`**/api/registrations/${identifier}`, route => route.fulfill({ json: { id: identifier, status: confirmed ? 'CONFIRMED' : 'PENDING', bib: confirmed ? 'TEST-000001' : null, pdf_ready: confirmed, email_status: 'disabled' } }));
   await page.addInitScript(() => {
     window.Razorpay = class {
@@ -83,9 +89,25 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   await page.goto('/');
   await page.locator('[name="test-name"]').fill('Demo Browser Runner');
   await page.locator('[name="test-email"]').fill('runner@example.com');
-  await page.locator('[name="test-shirt"]').selectOption('M');
+  await expect(page.locator('[name="test-shirt"] option')).toHaveCount(13);
+  await expect(page.locator('#test-amount')).toContainText('250.00');
+  await page.locator('[name="test-category"]').selectOption('7k');
+  await expect(page.locator('#test-amount')).toContainText('300.00');
+  await page.locator('[name="test-shirt"]').selectOption('50');
   await page.locator('[name="test-consent"]').check();
+  await page.locator('[name="test-phone"]').fill('123');
   await page.locator('#test-pay').click();
+  expect(submitted).toBeUndefined();
+  await page.locator('[name="test-phone"]').fill('9000090000');
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await mkdir(`artifacts/v2/${width}`, { recursive: true });
+    await page.locator('#test-checkout').screenshot({ path: `artifacts/v2/${width}/payment-form.png`, style: '.track { visibility: hidden; }' });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.locator('#test-pay').click();
+  expect(submitted).toMatchObject({ phone: '+919000090000', category: '7k', shirt_size: '50' });
+  expect(submitted).not.toHaveProperty('amount_paise');
   await expect(page.locator('#test-payment-status')).toContainText('PENDING');
   await expect(page.locator('#test-confirmation')).toBeHidden();
   confirmed = true;
@@ -94,4 +116,70 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   await expect(page.locator('#test-bib-download')).toHaveAttribute('href', `/api/registrations/${identifier}/bib.pdf`);
   await page.reload();
   await expect(page.locator('#test-bib-number')).toHaveText('TEST-000001');
+  await page.locator('#test-new').click();
+  await expect(page.locator('#test-amount')).toContainText('250.00');
+  await expect(page.locator('[name="test-phone"]')).toHaveValue('');
+});
+
+test('Razorpay sandbox checkout smoke', async ({ page }) => {
+  test.skip(process.env.RAZORPAY_SMOKE !== '1', 'Requires configured local Razorpay test keys');
+  test.setTimeout(180000);
+  await page.goto('/');
+  const config = await (await page.request.get('/api/payments/config')).json();
+  expect(config.enabled).toBe(true);
+  expect(config.test_only).toBe(true);
+  expect(new URL(page.url()).origin).toBe('http://127.0.0.1:8787');
+  await mkdir('artifacts/smoke', { recursive: true });
+  const evidence = [];
+  for (const [category, size, amount] of [['3k', '28', 25000], ['7k', '50', 30000]]) {
+    await page.locator('#test-new').click();
+    await page.locator('[name="test-name"]').fill(`Smoke Test ${category.toUpperCase()}`);
+    await page.locator('[name="test-email"]').fill('runner@example.com');
+    await page.locator('[name="test-phone"]').fill('9000090000');
+    await page.locator('[name="test-category"]').selectOption(category);
+    await page.locator('[name="test-shirt"]').selectOption(size);
+    await page.locator('[name="test-consent"]').check();
+    const pending = page.waitForResponse(response => response.url().endsWith('/api/registrations') && response.request().method() === 'POST');
+    await page.locator('#test-pay').click();
+    const response = await pending;
+    expect(response.status()).toBe(201);
+    const order = await response.json();
+    expect(order.checkout.key).toMatch(/^rzp_test_/);
+    expect(order.checkout.amount).toBe(amount);
+    expect(order.checkout.prefill.contact).toBe('+919000090000');
+    const checkout = page.locator('iframe').first().contentFrame();
+    await expect(checkout.getByText('Netbanking', { exact: true })).toBeVisible({ timeout: 30000 });
+    await page.screenshot({ path: `artifacts/smoke/razorpay-${category}.png`, fullPage: false });
+    await checkout.getByText('Netbanking', { exact: true }).click();
+    const bankOpened = page.waitForEvent('popup');
+    await checkout.getByText('Bank of Baroda - Retail Banking', { exact: true }).first().click();
+    const bank = await bankOpened;
+    await expect(bank.getByRole('button', { name: 'Success', exact: true })).toBeVisible();
+    expect(new URL(bank.url()).hostname).toBe('api.razorpay.com');
+    await bank.getByRole('button', { name: 'Success', exact: true }).click();
+    await expect(page.locator('iframe').first()).toBeHidden({ timeout: 20000 });
+    await expect(page.locator('#test-payment-status')).toContainText('PENDING');
+    await expect(page.locator('#test-confirmation')).toBeHidden();
+    const python = process.env.SMOKE_PYTHON || (process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
+    const replay = JSON.parse(execFileSync(python, ['scripts/smoke-local-webhook.py', order.id, order.checkout.order_id, String(amount)], { encoding: 'utf8', timeout: 75000 }));
+    await page.locator('#test-refresh').click();
+    await expect(page.locator('#test-confirmation')).toBeVisible();
+    await expect(page.locator('#test-bib-download')).toBeVisible({ timeout: 20000 });
+    const first = await (await page.request.get(`/api/registrations/${order.id}`)).json();
+    expect(first.status).toBe('CONFIRMED');
+    expect(first.bib).toMatch(/^TEST-/);
+    expect(first.pdf_ready).toBe(true);
+    expect(first.email_status).toBe('disabled');
+    const pdf = await page.request.get(`/api/registrations/${order.id}/bib.pdf`);
+    expect(pdf.status()).toBe(200);
+    const bytes = await pdf.body();
+    expect(bytes.subarray(0, 4).toString()).toBe('%PDF');
+    await writeFile(`artifacts/smoke/${category}-test-bib.pdf`, bytes);
+    await page.reload();
+    await expect(page.locator('#test-bib-number')).toHaveText(first.bib);
+    await page.locator('#test-confirmation').screenshot({ path: `artifacts/smoke/confirmed-${category}.png`, style: '.track { visibility: hidden; }' });
+    evidence.push({ category, size, registration: order.id, order: order.checkout.order_id, bib: first.bib, ...replay });
+  }
+  await writeFile('artifacts/smoke/results.json', JSON.stringify(evidence, null, 2));
+  console.log(JSON.stringify(evidence));
 });

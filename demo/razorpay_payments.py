@@ -18,6 +18,7 @@ entries = Table(
     Column("id", String, primary_key=True), Column("owner_hash", String, nullable=False),
     Column("request_key", String, nullable=False), Column("name", String, nullable=False),
     Column("email", String, nullable=False), Column("category", String, nullable=False),
+    Column("phone", String, nullable=False, server_default=""),
     Column("shirt_size", String, nullable=False), Column("amount_paise", Integer, nullable=False),
     Column("currency", String, nullable=False), Column("order_id", String, unique=True),
     Column("payment_id", String, unique=True), Column("status", String, nullable=False),
@@ -35,6 +36,7 @@ class Registration(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
+    phone: str = Field(pattern=r"^\+91[6-9][0-9]{9}$")
     category: str
     shirt_size: str
     request_key: UUID
@@ -47,9 +49,9 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
     webhook_secret = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
     enabled = bool(key_id.startswith("rzp_test_") and key_secret and webhook_secret)
     client = razorpay.Client(auth=(key_id, key_secret)) if enabled else None
-    amount = int(os.getenv("RAZORPAY_TEST_AMOUNT_PAISE", "25000"))
-    if not 100 <= amount <= 1000000:
-        raise ValueError("Test amount must be between INR 1 and INR 10,000.")
+    amounts = {category["id"]: category["fee_inr"] * 100 for category in config["categories"]}
+    if any(not isinstance(amount, int) or not 100 <= amount <= 1000000 for amount in amounts.values()):
+        raise ValueError("Category fees must be between INR 1 and INR 10,000.")
 
     def public(entry):
         return {"id": entry["id"], "name": entry["name"], "category": entry["category"].upper(), "status": entry["status"], "test_only": True,
@@ -89,7 +91,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
 
     @application.get("/api/payments/config")
     def payment_config():
-        return {"enabled": enabled, "test_only": True, "amount_paise": amount, "currency": "INR"}
+        return {"enabled": enabled, "test_only": True, "amount_paise": amounts["3k"], "amounts_paise": amounts, "currency": "INR"}
 
     @application.post("/api/registrations", status_code=201)
     @limiter.shared_limit("60/minute", scope="demo-writes")
@@ -98,12 +100,13 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
             raise HTTPException(503, "Razorpay test checkout is not configured.")
         if payload.test_only is not True or payload.category not in config["routes"] or payload.shirt_size not in config["registration"]["tshirt_sizes"]:
             raise HTTPException(422, "Choose a valid test category, size and consent.")
+        amount = amounts[payload.category]
         owner = owner_hash(request)
         with engine.begin() as connection:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
             entry = connection.execute(select(entries).where(entries.c.owner_hash == owner, entries.c.request_key == str(payload.request_key))).mappings().first()
             if entry:
-                if any(entry[field] != str(getattr(payload, field)) for field in ("name", "email", "category", "shirt_size")):
+                if any(entry[field] != str(getattr(payload, field)) for field in ("name", "email", "phone", "category", "shirt_size")):
                     raise HTTPException(409, "Request key already used with different details.")
                 if not entry["order_id"]:
                     raise HTTPException(409, "Order creation needs reconciliation. Do not retry payment; contact the organiser.")
@@ -111,7 +114,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
                 if connection.scalar(select(func.count()).select_from(entries)) >= 1000:
                     raise HTTPException(503, "Test registration limit reached.")
                 identifier = str(uuid4())
-                connection.execute(insert(entries).values(id=identifier, owner_hash=owner, request_key=str(payload.request_key), name=payload.name, email=str(payload.email), category=payload.category, shirt_size=payload.shirt_size, amount_paise=amount, currency="INR", status="CREATING_ORDER", created_at=datetime.now(timezone.utc).isoformat()))
+                connection.execute(insert(entries).values(id=identifier, owner_hash=owner, request_key=str(payload.request_key), name=payload.name, email=str(payload.email), phone=payload.phone, category=payload.category, shirt_size=payload.shirt_size, amount_paise=amount, currency="INR", status="CREATING_ORDER", created_at=datetime.now(timezone.utc).isoformat()))
                 entry = connection.execute(select(entries).where(entries.c.id == identifier)).mappings().one()
             entry = dict(entry)
         if not entry["order_id"]:
@@ -125,7 +128,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
             except Exception:
                 logger.error("order outcome=reconciliation_required")
                 raise HTTPException(502, "Order creation could not be confirmed. Contact the organiser before retrying.") from None
-        return {**public(entry), "checkout": {"key": key_id, "order_id": entry["order_id"], "amount": entry["amount_paise"], "currency": entry["currency"], "name": config["organiser"]["name_en"], "description": f"{config['event']['name_en']} - {entry['category'].upper()}", "image": origin + config["organiser"]["logo"]}}
+        return {**public(entry), "checkout": {"key": key_id, "order_id": entry["order_id"], "amount": entry["amount_paise"], "currency": entry["currency"], "name": config["organiser"]["name_en"], "description": f"{config['event']['name_en']} - {entry['category'].upper()}", "image": origin + config["organiser"]["logo"], "prefill": {"name": entry["name"], "email": entry["email"], "contact": entry["phone"]}}}
 
     @application.get("/api/registrations/{identifier}")
     def registration_status(identifier: UUID, request: Request, background: BackgroundTasks):

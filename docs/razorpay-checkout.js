@@ -11,6 +11,13 @@
   let library;
   let ready = false;
   let statusRequest = 0;
+  let paymentConfig;
+  function updateAmount() {
+    if (!paymentConfig) return;
+    const category = form.elements.namedItem('test-category').value;
+    document.getElementById('test-amount').textContent = new Intl.NumberFormat('en-IN', { style: 'currency', currency: paymentConfig.currency }).format(paymentConfig.amounts_paise[category] / 100);
+  }
+  form.elements.namedItem('test-category').addEventListener('change', updateAmount);
   async function api(path, options = {}) {
     const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', 'X-Demo-Request': '1' }, signal: AbortSignal.timeout(20000) });
     const data = await response.json();
@@ -60,6 +67,7 @@
       await loadCheckout();
       const order = await api('/api/registrations', { method: 'POST', body: JSON.stringify({
         name: form.elements.namedItem('test-name').value.trim(), email: form.elements.namedItem('test-email').value.trim(),
+        phone: '+91' + form.elements.namedItem('test-phone').value.trim(),
         category: form.elements.namedItem('test-category').value, shirt_size: form.elements.namedItem('test-shirt').value,
         request_key: requestKey, test_only: form.elements.namedItem('test-consent').checked
       }) });
@@ -80,6 +88,7 @@
     statusRequest++;
     localStorage.removeItem('test-registration-id'); localStorage.removeItem('test-request-key');
     confirmation.hidden = true; refresh.hidden = true; form.reset();
+    updateAmount();
     status.textContent = 'New test. Previous entries remain saved for this browser session.';
   });
   async function initialize() {
@@ -87,7 +96,8 @@
       await api('/api/demo/config');
       const config = await api('/api/payments/config');
       ready = config.enabled; submit.disabled = !ready;
-      document.getElementById('test-amount').textContent = new Intl.NumberFormat('en-IN', { style: 'currency', currency: config.currency }).format(config.amount_paise / 100);
+      paymentConfig = config;
+      updateAmount();
       status.textContent = ready ? 'Razorpay TEST mode. No real payment or valid race entry.' : 'Razorpay test checkout is awaiting configuration.';
       if (registrationId) await checkStatus();
     } catch { status.textContent = 'Test checkout is unavailable. Please retry later.'; }

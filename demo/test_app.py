@@ -1,6 +1,8 @@
 import tempfile
+import sqlite3
 import xml.etree.ElementTree as ET
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
@@ -44,7 +46,7 @@ class CheckoutTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def payload(self):
-        return {"name": "Demo Runner", "category": "3k", "shirt_size": "M", "request_key": str(uuid4()), "demo_only": True}
+        return {"name": "Demo Runner", "phone": "+919000090000", "category": "3k", "shirt_size": "36", "request_key": str(uuid4()), "demo_only": True}
 
     def order(self):
         response = self.client.post("/api/demo/registrations", json=self.payload())
@@ -80,9 +82,30 @@ class CheckoutTests(unittest.TestCase):
         self.assertEqual(len(self.client.get("/api/demo/registrations").json()), 1)
 
     def test_validation_and_server_owned_amount(self):
-        for invalid in ({"name": "  "}, {"category": "missing"}, {"shirt_size": "3XL"}, {"demo_only": False}, {"amount_paise": 1}):
+        for invalid in ({"name": "  "}, {"phone": "123"}, {"category": "missing"}, {"shirt_size": "M"}, {"shirt_size": "52"}, {"demo_only": False}, {"amount_paise": 1}):
             self.assertEqual(self.client.post("/api/demo/registrations", json={**self.payload(), **invalid}).status_code, 422)
         self.assertEqual(self.order()["amount_paise"], self.client.get("/api/demo/config").json()["amount_paise"])
+        seven = self.client.post("/api/demo/registrations", json={**self.payload(), "category": "7k", "shirt_size": "50"}).json()
+        self.assertEqual(seven["amount_paise"], 30000)
+        self.assertEqual(seven["phone"], "+919000090000")
+        pricing = self.client.get("/pricing").text
+        self.assertIn("3K: INR 250", pricing)
+        self.assertIn("7K: INR 300", pricing)
+        self.assertEqual(self.client.get("/api/event").json()["registration"]["tshirt_sizes"], [str(size) for size in range(28, 51, 2)])
+
+    def test_legacy_database_adds_phone_without_losing_entries(self):
+        order = self.order()
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("ALTER TABLE demo_registrations DROP COLUMN phone")
+            connection.execute("ALTER TABLE test_registrations DROP COLUMN phone")
+            connection.commit()
+        with TestClient(create_app(self.database)) as reopened:
+            reopened.cookies.set(COOKIE, self.client.cookies.get(COOKIE))
+            restored = reopened.get("/api/demo/registrations").json()[0]
+            self.assertEqual(restored["id"], order["id"])
+            self.assertEqual(restored["phone"], "")
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertIn("phone", {column[1] for column in connection.execute("PRAGMA table_info(test_registrations)")})
 
     def test_session_isolation_and_cross_origin_rejection(self):
         order = self.order()

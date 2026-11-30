@@ -12,6 +12,7 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from dotenv import load_dotenv
 from demo.razorpay_payments import install_payments, payment_metadata
+from demo.admin import admin_metadata, install_admin
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -21,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import Column, ForeignKey, Integer, MetaData, String, Table, UniqueConstraint
-from sqlalchemy import create_engine, delete, func, insert, select, update
+from sqlalchemy import create_engine, delete, func, insert, inspect, select, update
 from sqlalchemy.engine import URL
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -35,6 +36,7 @@ registrations = Table(
     Column("owner_hash", String, nullable=False),
     Column("request_key", String, nullable=False),
     Column("name", String, nullable=False),
+    Column("phone", String, nullable=False, server_default=""),
     Column("category", String, nullable=False),
     Column("category_label", String, nullable=False),
     Column("shirt_size", String, nullable=False),
@@ -56,7 +58,8 @@ class DemoRegistration(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=2, max_length=120)
     category: str = Field(min_length=1, max_length=30)
-    shirt_size: Literal["XS", "S", "M", "L", "XL", "XXL"]
+    shirt_size: str
+    phone: str = Field(pattern=r"^\+91[6-9][0-9]{9}$")
     request_key: UUID
     demo_only: Literal[True]
 
@@ -90,6 +93,12 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             connection.exec_driver_sql("PRAGMA journal_mode=WAL")
         metadata.create_all(engine)
         payment_metadata.create_all(engine)
+        admin_metadata.create_all(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            for table_name in ("demo_registrations", "test_registrations"):
+                if "phone" not in {column["name"] for column in inspect(connection).get_columns(table_name)}:
+                    connection.exec_driver_sql(f"ALTER TABLE {table_name} ADD COLUMN phone VARCHAR NOT NULL DEFAULT ''")
         yield
         engine.dispose()
 
@@ -101,18 +110,27 @@ def create_app(database_path: Path | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def demo_request_checks(request: Request, call_next):
+        response = None
         if request.method not in {"GET", "HEAD"} and request.url.path != "/api/webhooks/razorpay":
             origin = request.headers.get("origin")
             expected_origin = public_origin or str(request.base_url).rstrip("/")
             if (origin is not None or public_origin) and origin != expected_origin:
-                return JSONResponse({"detail": "Same-origin demo requests only."}, status_code=403)
-            if request.headers.get("x-demo-request") != "1":
-                return JSONResponse({"detail": "Missing demo request header."}, status_code=403)
-        response = await call_next(request)
+                response = JSONResponse({"detail": "Same-origin demo requests only."}, status_code=403)
+            elif request.headers.get("x-demo-request") != "1":
+                response = JSONResponse({"detail": "Missing demo request header."}, status_code=403)
+        if response is None:
+            response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Frame-Options"] = "DENY"
+        if request.url.path == "/admin" or request.url.path.startswith("/api/admin/"):
+            response.headers["Cache-Control"] = "no-store, private"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+            response.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+            if public_origin:
+                response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
     def owner_hash(request: Request) -> str:
@@ -123,7 +141,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
 
     def order_query():
         return select(
-            registrations.c.id, registrations.c.name, registrations.c.category,
+            registrations.c.id, registrations.c.name, registrations.c.phone, registrations.c.category,
             registrations.c.category_label, registrations.c.shirt_size, registrations.c.created_at,
             payments.c.id.label("payment_number"), payments.c.amount_paise, payments.c.currency,
             payments.c.status,
@@ -144,7 +162,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     def get_demo_config(request: Request, response: Response):
         if not request.cookies.get(COOKIE):
             response.set_cookie(COOKIE, token_urlsafe(32), httponly=True, secure=bool(public_origin), samesite="strict", max_age=86400)
-        return {"demo_only": True, "ephemeral_storage": bool(public_origin), **config["demo"]}
+        return {"demo_only": True, "ephemeral_storage": bool(public_origin), **config["demo"], "amounts_paise": {category: details["fee_inr"] * 100 for category, details in categories.items()}}
 
     @application.get("/api/health")
     def health():
@@ -164,8 +182,8 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     @limiter.shared_limit("60/minute", scope="demo-writes")
     def create_registration(payload: DemoRegistration, request: Request):
         owner = owner_hash(request)
-        if payload.category not in categories:
-            raise HTTPException(422, "Choose an available category.")
+        if payload.category not in categories or payload.shirt_size not in config["registration"]["tshirt_sizes"]:
+            raise HTTPException(422, "Choose an available category and shirt size.")
         with engine.begin() as connection:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
             previous = connection.execute(order_query().where(
@@ -173,7 +191,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                 registrations.c.request_key == str(payload.request_key),
             )).mappings().first()
             if previous:
-                if any(previous[key] != getattr(payload, key) for key in ("name", "category", "shirt_size")):
+                if any(previous[key] != getattr(payload, key) for key in ("name", "phone", "category", "shirt_size")):
                     raise HTTPException(409, "This demo request was already saved with different details.")
                 return public_order(previous)
             if public_origin and connection.scalar(select(func.count()).select_from(registrations)) >= MAX_DEMO_REGISTRATIONS:
@@ -181,12 +199,12 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             identifier = str(uuid4())
             now = datetime.now(timezone.utc).isoformat()
             connection.execute(insert(registrations).values(
-                id=identifier, owner_hash=owner, request_key=str(payload.request_key), name=payload.name,
+                id=identifier, owner_hash=owner, request_key=str(payload.request_key), name=payload.name, phone=payload.phone,
                 category=payload.category, category_label=categories[payload.category]["label"],
                 shirt_size=payload.shirt_size, created_at=now,
             ))
             connection.execute(insert(payments).values(
-                registration_id=identifier, amount_paise=config["demo"]["amount_paise"],
+                registration_id=identifier, amount_paise=categories[payload.category]["fee_inr"] * 100,
                 currency=config["demo"]["currency"], status="pending", updated_at=now,
             ))
             return public_order(connection.execute(order_query().where(registrations.c.id == identifier)).mappings().one())
@@ -275,6 +293,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         return FileResponse(ROOT / "frontend/public/manifest.webmanifest", media_type="application/manifest+json")
 
     install_payments(application, engine, config, public_origin or "http://127.0.0.1:8787", owner_hash, limiter)
+    install_admin(application, engine, config, public_origin, registrations, payments)
     application.mount("/", StaticFiles(directory=ROOT / "docs"), name="preview")
     return application
 

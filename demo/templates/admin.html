@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Registrations | {{ event.name_en }}</title>
+  <link rel="icon" href="/brand/favicon.ico">
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body>
+  <header class="admin-header">
+    <a class="brand" href="/"><img src="{{ organiser.logo }}" alt="{{ organiser.logo_alt_en }}" width="48" height="48"><span>{{ event.name_en }}<small>Administration</small></span></a>
+    <button id="logout" class="icon-button" type="button" title="Sign out" aria-label="Sign out" hidden><img src="/admin-logout.svg" width="20" height="20" alt=""></button>
+  </header>
+  <main>
+    <p id="notice" role="status" aria-live="polite">Checking administrator session...</p>
+    <section id="login-view" class="login-view" hidden>
+      <p class="eyebrow">ADMINISTRATOR</p>
+      <h1>Sign in</h1>
+      <form id="login-form">
+        <label for="admin-password">Password</label>
+        <input id="admin-password" name="password" type="password" maxlength="256" autocomplete="current-password" required>
+        <button id="login-submit" class="primary" type="submit">Sign in</button>
+      </form>
+    </section>
+    <section id="workspace" hidden>
+      <div class="page-heading"><div><p class="eyebrow">TEST REGISTRATIONS</p><h1>Registrations</h1></div><button id="export" class="primary" type="button"><img src="/admin-download.svg" width="18" height="18" alt="">Export Excel</button></div>
+      <form id="filters" class="filters" role="search">
+        <label class="search-field">Search<input type="search" name="query" maxlength="120" placeholder="Name, phone, email, bib or ID" autocomplete="off"></label>
+        <label>Source<select name="source"><option value="all">All sources</option><option value="razorpay">Razorpay test</option><option value="simulator">Simulator</option></select></label>
+        <label>Category<select name="category"><option value="all">All categories</option><option value="3k">3K</option><option value="7k">7K</option></select></label>
+        <label>Payment status<select name="status"><option value="all">All statuses</option><option value="PENDING">Pending</option><option value="CONFIRMED">Confirmed</option><option value="FAILED">Failed</option><option value="CREATING_ORDER">Creating order</option><option value="PARTIALLY_REFUNDED">Partially refunded</option><option value="REFUNDED">Refunded</option><option value="SUCCESS">Simulated success</option><option value="CANCELLED">Cancelled</option></select></label>
+        <label>T-shirt<select name="shirt_size"><option value="">All sizes</option>{% for size in sizes %}<option>{{ size }}</option>{% endfor %}<optgroup label="Historical sizes"><option>XS</option><option>S</option><option>M</option><option>L</option><option>XL</option><option>XXL</option></optgroup></select></label>
+        <button type="reset" class="secondary">Clear filters</button>
+        <button id="refresh" type="submit" class="secondary">Refresh</button>
+      </form>
+      <div class="table-heading"><p id="result-count" aria-live="polite"></p><label>Rows<select id="page-size"><option>25</option><option>50</option><option>100</option></select></label></div>
+      <div class="table-region" role="region" aria-label="Registrations" tabindex="0">
+        <table><thead><tr><th scope="col">Participant</th><th scope="col">Contact</th><th scope="col">Category</th><th scope="col">Shirt</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Bib</th><th scope="col">Registered</th><th scope="col"><span class="sr-only">Details</span></th></tr></thead><tbody id="registration-rows"></tbody></table>
+      </div>
+      <p id="empty" hidden>No registrations match these filters.</p>
+      <nav class="pagination" aria-label="Results pages"><button id="previous" class="secondary" type="button" disabled>Previous</button><span id="page-number"></span><button id="next" class="secondary" type="button" disabled>Next</button></nav>
+    </section>
+  </main>
+  <dialog id="registration-details" aria-labelledby="details-title"><div class="dialog-heading"><h2 id="details-title">Registration details</h2><button id="close-details" class="secondary" type="button">Close</button></div><dl id="detail-values"></dl></dialog>
+</body>
+</html>
