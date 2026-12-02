@@ -1,4 +1,15 @@
 (() => {
+  const clock = document.querySelector('.clock');
+  const startsAt = Date.parse(clock?.dataset.start);
+  function updateClock() {
+    if (!Number.isFinite(startsAt)) return;
+    const remaining = Math.max(0, Math.ceil((startsAt - Date.now()) / 1000));
+    const values = [Math.floor(remaining / 86400), Math.floor(remaining / 3600) % 24, Math.floor(remaining / 60) % 60, remaining % 60];
+    clock.querySelectorAll('strong').forEach((element, index) => { element.textContent = String(values[index]).padStart(2, '0'); });
+    if (remaining === 0) document.querySelector('.clock-note').textContent = 'The race has started';
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
   const button = document.getElementById('language-toggle');
   let tamil = false;
   function renderLanguage() {

@@ -5,9 +5,10 @@ event:
   tagline_ta: "போதைக்கு எதிரான ஓட்டம்"
   edition: "Drug Awareness Marathon 2026"
   date: "2026-12-27"
-  start_time: "TBD"
+  start_time: "07:00"
+  starts_at: "2026-12-27T07:00:00+05:30"
   timezone: "Asia/Kolkata"
-  venue: "Govt. Higher Secondary School Ground, Kalpaganur, Attur Tk, Salem Dt 636109"
+  venue: "Govt. Higher Secondary School, Kalpaganur, Attur Tk, Salem Dt 636109"
   venue_geo: { lat: 11.640968, lng: 78.542275 } # VERIFY: assumed school ground
   instagram: "adhithakarikaln_aura"
   total_prize_inr: 100000
@@ -20,14 +21,15 @@ categories:
     distance_km: 3.4
     fee_inr: 250
     slot_cap: null
-    min_age: 13
+    min_age: 0
+    prize_max_age_exclusive: 15
     cash_prizes_inr: [5000, 3500, 2000]
   - id: "7k"
     label: "7K"
     distance_km: 7.33
     fee_inr: 300
     slot_cap: null
-    min_age: 16
+    min_age: 15
     cash_prizes_inr: [7000, 5000, 3000]
 registration:
   opens_at: TBD

@@ -167,7 +167,7 @@
     .bib { background: var(--paper); color: var(--ink); border: 1px solid #aaa; border-radius: 4px; text-align: center; min-width: 0; overflow-wrap: anywhere; transform: rotate(2deg); box-shadow: 8px 12px 0 #0003; }
     .bib-band { padding: 12px; background: var(--track); color: white; font-weight: bold; }
     .bib-content { padding: 24px; }
-    .bib-number { font: bold 64px/1.2 monospace; font-variant-numeric: tabular-nums; margin: 16px 0; }
+    .bib-number { font: bold 48px/1.2 monospace; font-variant-numeric: tabular-nums; margin: 16px 0; }
     .bib-name { min-height: 56px; font-weight: bold; font-size: 22px; }
     .bib small { display: block; }
     .status { border-left: 3px solid var(--gold); padding-left: 16px; }
@@ -306,10 +306,10 @@
         <h1 data-copy="name">{{ event.name_en }}</h1>
         <p class="tamil" lang="ta" data-copy="nameTamil">{{ event.name_ta }}</p>
         <p class="hero-copy"><strong data-copy="tagline">{{ event.tagline_en }}</strong> <span lang="ta" class="tamil" data-copy="taglineTamil">{{ event.tagline_ta }}</span></p>
-        <div class="hero-meta"><p><strong data-copy="date">{{ copy.date }}</strong><br>Start time to be announced</p><p data-copy="venue">{{ event.venue }}</p></div>
+        <div class="hero-meta"><p><strong data-copy="date">{{ copy.date }}</strong><br>Start: 7:00 AM IST</p><p data-copy="venue">{{ event.venue }}</p></div>
         <div class="hero-actions">
           <a class="flag" href="#registration">Register</a>
-          <div><div class="clock" aria-label="Countdown unavailable until start time is confirmed"><div><strong>--</strong><small>DAYS</small></div><div><strong>--</strong><small>HOURS</small></div><div><strong>--</strong><small>MINS</small></div><div><strong>--</strong><small>SECS</small></div></div><p class="clock-note">Race clock awaiting start time</p></div>
+          <div><div class="clock" data-start="{{ event.starts_at }}" aria-label="Countdown to 27 December 2026, 7:00 AM IST"><div><strong>--</strong><small>DAYS</small></div><div><strong>--</strong><small>HOURS</small></div><div><strong>--</strong><small>MINS</small></div><div><strong>--</strong><small>SECS</small></div></div><p class="clock-note">27 December 2026 / 7:00 AM IST</p></div>
         </div>
         <a class="organiser-badge" href="/about"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="64px" width="64" height="64" alt="{{ organiser.logo_alt_en }}"><span><small data-org="label">{{ organiser.label_en }}</small><strong data-org="name">{{ organiser.name_en }}</strong></span></a>
       </div><a class="mascot-hero" href="#pledge"><img src="mascot.svg" width="180" height="225" alt="Hope, a smiling relay baton waving with a sprout on its head"><span data-copy="mascotMessage"></span></a></section>
@@ -349,7 +349,7 @@
           <p class="demo-note" id="demo-availability" role="status">Connecting to the local demo...</p>
           <p class="demo-note" id="demo-feedback" role="status"></p>
         </form><article class="bib" aria-label="Provisional race bib">
-          <div class="bib-band" data-copy="name"></div><div class="bib-content"><strong id="bib-category"></strong><div class="bib-number" id="bib-number">XXXX</div><div class="bib-name" id="bib-name">YOUR NAME</div><p id="bib-shirt">T-shirt: Not selected</p><small id="bib-validity">PROVISIONAL / NOT VALID FOR ENTRY</small><small data-copy="date"></small></div>
+          <div class="bib-band" data-copy="name"></div><div class="bib-content"><strong id="bib-category"></strong><div class="bib-number" id="bib-number">AK00000</div><div class="bib-name" id="bib-name">YOUR NAME</div><p id="bib-shirt">T-shirt: Not selected</p><small id="bib-validity">PREVIEW / NUMBER NOT ASSIGNED / NOT VALID FOR ENTRY</small><small data-copy="date"></small></div>
         </article></div>
         <div class="demo-records" id="demo-records" hidden><h3>Your demo entries</h3><p class="demo-note">Saved for this browser session. No money is collected.</p><ol id="demo-history"></ol><button class="demo-button secondary" type="button" id="demo-clear">Clear my demo entries</button></div>
       </div></section>
@@ -364,7 +364,7 @@
           <label class="field">Active WhatsApp number (+91)<input name="test-phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" minlength="10" maxlength="10" required autocomplete="off" title="Enter a 10-digit Indian WhatsApp mobile number"></label>
           {% for field, label in [('area_name', 'Area name'), ('post', 'Post'), ('taluk', 'Taluk'), ('district', 'District')] %}<label class="field">{{ label }}<input name="test-{{ field }}" required minlength="2" maxlength="120" autocomplete="off"></label>{% endfor %}
           <label class="field">PIN code<input name="test-pincode" inputmode="numeric" pattern="[1-9][0-9]{5}" minlength="6" maxlength="6" required autocomplete="off"></label>
-          <label class="field">Category<select name="test-category">{% for category in data.categories %}<option value="{{ category.id }}" data-min-age="{{ category.min_age }}">{{ category.label }} / INR {{ category.fee_inr }} / {{ category.min_age }}+</option>{% endfor %}</select></label>
+          <label class="field">Category<select name="test-category">{% for category in data.categories %}<option value="{{ category.id }}" data-min-age="{{ category.min_age }}">{{ category.label }} / INR {{ category.fee_inr }} / {% if category.min_age == 0 %}All ages; U-15 prizes{% else %}{{ category.min_age }}+{% endif %}</option>{% endfor %}</select></label>
           <label class="field">T-shirt size<select name="test-shirt" required><option value="">Choose size</option>{% for size in data.registration.tshirt_sizes %}<option>{{ size }}</option>{% endfor %}</select></label>
           <div id="registration-rules">
             {% include 'event-rules.html' %}
@@ -389,7 +389,8 @@
       </div></section>
       <section id="prizes"><div class="inner">
         <div class="section-heading"><h2>Something to run for</h2><span class="marker">05 / 5K</span></div>
-        <p>Separate Boys and Girls awards in each category.</p>
+        <p>Separate Boys and Girls awards: 3K competitive prizes are for under-15s only; 7K is for ages 15 and above. All ages may participate in 3K.</p>
+        <p>Special recognition gifts for participants over 60 and for participants with disabilities, regardless of finishing position. T-shirt colours will identify age groups.</p>
         <div class="prize-tables">{% for category in data.categories %}<div><h3>{{ category.label }} prizes</h3><table aria-label="{{ category.label }} prize distribution"><thead><tr><th scope="col">Place</th><th scope="col">Boys</th><th scope="col">Girls</th></tr></thead><tbody>{% for amount in category.cash_prizes_inr %}<tr><th scope="row">{{ loop.index }}</th><td>INR {{ '{:,}'.format(amount) }}</td><td>INR {{ '{:,}'.format(amount) }}</td></tr>{% endfor %}<tr><th scope="row">4-10</th><td>Special Prize</td><td>Special Prize</td></tr><tr><th scope="row">11-20</th><td>Gift</td><td>Gift</td></tr></tbody></table></div>{% endfor %}</div>
         <p>Aadhaar original or digital copy must be presented privately to organizers for prize verification. Do not upload Aadhaar to this website.</p>
       </div></section>
@@ -401,9 +402,9 @@
       </div></section>
       <section id="faq"><div class="inner">
         <div class="section-heading"><h2>Before the start</h2><span class="marker">06 / 6K</span></div>
-        <details><summary>When and where is the event?</summary><p data-copy="date"></p><p data-copy="venue"></p><p>Start and reporting times are to be announced.</p></details>
+        <details><summary>When and where is the event?</summary><p data-copy="date"></p><p data-copy="venue"></p><p>Start: 7:00 AM IST. Reporting time will be announced.</p></details>
         <details><summary>How long are the courses?</summary>{% for category, route in data.routes.items() %}<p>{{ category|upper }}: {{ '%.1f'|format(route.distance_m / 1000) }} km loop. <a href="https://www.openstreetmap.org/?mlat={{ route.start_finish.lat }}&mlon={{ route.start_finish.lng }}#map=17/{{ route.start_finish.lat }}/{{ route.start_finish.lng }}">Start &amp; finish: School ground (map link)</a></p>{% endfor %}</details>
-        <details><summary>What is the entry fee, and can children join?</summary><p>{% for category in data.categories %}{{ category.label }}: INR {{ category.fee_inr }}, ages {{ category.min_age }}+{% if not loop.last %}; {% endif %}{% endfor %}. Age is measured on race day. Under-18s need parent or guardian consent. No overall participant limit. Payments remain in test mode.</p></details>
+        <details><summary>What is the entry fee, and can children join?</summary><p>{% for category in data.categories %}{{ category.label }}: INR {{ category.fee_inr }}, {% if category.min_age == 0 %}all ages; competitive prizes for under-15s only{% else %}ages {{ category.min_age }}+{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}. Age is measured on race day. Under-18s need parent or guardian consent. No overall participant limit. Payments remain in test mode.</p></details>
         <details><summary>What is included with registration?</summary><p>Inclusions and bib collection arrangements are awaiting organiser confirmation.</p></details>
         <details><summary>What if payment succeeds but my bib is not ready?</summary><p>A bib is issued only after server confirmation. The registration page will show a pending state while payment is being confirmed.</p></details>
         <details><summary>Can I cancel or change my category?</summary><p>Fees are non-refundable, subject to mandatory legal rights and correction of duplicate or erroneous collections. Contact the organizers for category-change enquiries. <a href="/refund">Cancellation and postponement policy</a>.</p></details>
@@ -427,7 +428,7 @@
         <h1>{{ heading }}</h1><p>Organiser / merchant: <strong>{{ organiser.legal_name }}</strong></p>
         <p class="status">Online registration and live payments are not open. Checkout remains in test mode.</p>
         {% if page == 'pricing' %}
-        <ul>{% for category in data.categories %}<li>{{ category.label }}: INR {{ category.fee_inr }}, ages {{ category.min_age }}+</li>{% endfor %}</ul>
+        <ul>{% for category in data.categories %}<li>{{ category.label }}: INR {{ category.fee_inr }}, {% if category.min_age == 0 %}all ages; U-15 competitive prizes{% else %}ages {{ category.min_age }}+{% endif %}</li>{% endfor %}</ul>
         <p>No overall participant limit. Category inclusions and registration dates await organizer confirmation. <a href="/terms">Rules &amp; Regulations</a> and the <a href="/refund">no-refund policy</a> apply.</p>
         {% elif page == 'privacy' %}
         <h2>Participant data</h2><p>The simulator stores a test name, phone, category, T-shirt size and simulated payment outcome. Online and organizer cash registrations also store a separate T-shirt printing name, date of birth for age eligibility, Boys/Girls prize division, WhatsApp number, email where supplied, area name, post, taluk, district, PIN code and registration number. Rules and no-refund acknowledgements, Instagram and WhatsApp self-confirmations, guardian consent, policy version and acceptance time are recorded.</p>
@@ -497,7 +498,7 @@
       title.textContent = `${category.label}: ${(window.publicEvent.routes[category.id].distance_m / 1000).toFixed(1)} km loop`;
       info.append(title);
       const details = window.publicEvent.categories.find(item => item.id === category.id);
-      [`Fee: INR ${new Intl.NumberFormat('en-IN').format(details.fee_inr)}`, details.slot_cap == null ? 'Slots: No overall limit' : `Slots: ${details.slot_cap}`, `Minimum age: ${details.min_age}+ on race day`].forEach(text => {
+      [`Fee: INR ${new Intl.NumberFormat('en-IN').format(details.fee_inr)}`, details.slot_cap == null ? 'Slots: No overall limit' : `Slots: ${details.slot_cap}`, details.min_age === 0 ? 'All ages welcome / Competitive prizes: U-15 only' : `Minimum age: ${details.min_age}+ on race day`].forEach(text => {
         const detail = document.createElement('small');
         detail.textContent = text;
         info.append(detail);

@@ -62,7 +62,7 @@
     document.getElementById('bib-category').textContent = order.category_label;
     document.getElementById('bib-shirt').textContent = 'T-shirt: ' + order.shirt_size;
     const number = document.getElementById('bib-number');
-    number.textContent = order.bib || 'XXXX';
+    number.textContent = order.bib || 'AK00000';
     number.style.fontSize = order.bib ? '28px' : '';
     document.getElementById('bib-validity').textContent = 'DEMO ONLY / NOT VALID FOR ENTRY';
   }
@@ -105,7 +105,7 @@
     requestKey = null;
     submittedPayload = null;
     currentOrder = null;
-    document.getElementById('bib-number').textContent = 'XXXX';
+    document.getElementById('bib-number').textContent = 'AK00000';
     document.getElementById('bib-number').style.fontSize = '';
     document.getElementById('bib-validity').textContent = 'PROVISIONAL / NOT VALID FOR ENTRY';
   }

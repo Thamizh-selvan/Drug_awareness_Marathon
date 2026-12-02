@@ -26,7 +26,7 @@ from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationError
 from sqlalchemy import Column, Float, Integer, MetaData, String, Table, case, delete, func, insert, literal, or_, select, union_all, update
 
-from demo.razorpay_payments import ACKNOWLEDGEMENTS, POLICY_VERSION, ParticipantDetails, allocate_number, entries, jobs, numbers, refunds, validate_eligibility
+from demo.razorpay_payments import ACKNOWLEDGEMENTS, POLICY_VERSION, ParticipantDetails, allocate_number, entries, jobs, numbers, race_day_age, refunds, validate_eligibility
 from demo.database import padded_number, serialize_writes
 
 admin_metadata = MetaData()
@@ -271,8 +271,8 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                 connection.execute(insert(audit).values(action="cash_batch_created", record_id=batch_id, credential=session["credential"], fields="[]", created_at=now))
             else:
                 total = previous["total_paise"]
-            saved = connection.execute(select(entries.c.id, entries.c.name, numbers.c.id.label("number")).join(numbers, numbers.c.registration_id == entries.c.id).where(entries.c.cash_batch_id == batch_id).order_by(numbers.c.id)).mappings().all()
-        return {"batch_id": batch_id, "total_paise": total, "status": "PAID_CASH", "participants": [{"id": row["id"], "name": row["name"], "registration_number": f"AK26{row['number']:04d}"} for row in saved]}
+            saved = connection.execute(select(entries.c.id, entries.c.name, numbers.c.code.label("number")).join(numbers, numbers.c.registration_id == entries.c.id).where(entries.c.cash_batch_id == batch_id).order_by(numbers.c.id)).mappings().all()
+        return {"batch_id": batch_id, "total_paise": total, "status": "PAID_CASH", "participants": [{"id": row["id"], "name": row["name"], "registration_number": row["number"]} for row in saved]}
 
     @application.patch("/api/admin/registrations/{identifier}")
     def edit_participant(identifier: UUID, payload: ParticipantEdit, request: Request, session=Depends(require_admin)):
@@ -328,7 +328,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             *(literal(False).label(field) for field in ACKNOWLEDGEMENTS),
         ).join(demo_payments, demo_payments.c.registration_id == demo_entries.c.id),
     ).subquery()
-    records = select(combined, case((numbers.c.id.is_not(None), literal("AK26") + padded_number(numbers.c.id, 4)), else_=None).label("registration_number")).outerjoin(numbers, numbers.c.registration_id == combined.c.id).subquery()
+    records = select(combined, numbers.c.code.label("registration_number")).outerjoin(numbers, numbers.c.registration_id == combined.c.id).subquery()
 
     def filtered_records(
         query: str = Query("", max_length=120),
@@ -350,12 +350,20 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             statement = statement.where(or_(*(records.c[field].contains(query.strip(), autoescape=True) for field in ("id", "name", "tshirt_name", "email", "phone", "order_id", "payment_id", "bib", "registration_number", "group_name", "receipt_reference", "area_name", "post", "taluk", "district", "pincode"))))
         return statement
 
+    def award_details(row):
+        result = {**row, "race_day_age": None, "competitive_prize_eligible": None}
+        if row["date_of_birth"]:
+            age = race_day_age(row["date_of_birth"], config)
+            category = next(item for item in config["categories"] if item["id"] == row["category"])
+            result.update(race_day_age=age, competitive_prize_eligible=category["min_age"] <= age < category.get("prize_max_age_exclusive", float("inf")))
+        return result
+
     @application.get("/api/admin/registrations")
     def registrations_list(request: Request, session=Depends(require_admin), statement=Depends(filtered_records), page: int = Query(1, ge=1, le=10000), page_size: int = Query(25, ge=1, le=100)):
         with engine.connect() as connection:
             total = connection.scalar(select(func.count()).select_from(statement.subquery()))
             rows = connection.execute(statement.order_by(records.c.created_at.desc(), records.c.id, records.c.source).offset((page - 1) * page_size).limit(page_size)).mappings().all()
-        return {"items": [dict(row) for row in rows], "total": total, "page": page, "page_size": page_size}
+        return {"items": [award_details(row) for row in rows], "total": total, "page": page, "page_size": page_size}
 
     @application.post("/api/admin/export")
     def excel_export(request: Request, session=Depends(require_admin), statement=Depends(filtered_records)):
@@ -375,6 +383,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             ("taluk", "Taluk"), ("district", "District"), ("pincode", "PIN code"),
             ("group_name", "School / group"), ("receipt_reference", "Cash receipt reference"),
             ("tshirt_name", "T-shirt printing name"), ("date_of_birth", "Date of birth"), ("prize_division", "Prize division"),
+            ("race_day_age", "Age on race day"), ("competitive_prize_eligible", "Competitive prize age eligibility"),
             ("policy_version", "Rules version"), ("policy_accepted_at", "Acknowledged at (UTC)"),
             ("rules_acknowledged", "Rules acknowledged"), ("no_refund_acknowledged", "No refund policy acknowledged"),
             ("instagram_confirmed", "Instagram follow self-confirmed"), ("whatsapp_confirmed", "Active WhatsApp self-confirmed"), ("guardian_consent", "Guardian consent"),
@@ -390,6 +399,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             heading.append(cell)
         sheet.append(heading)
         for row in rows:
+            row = award_details(row)
             cells = []
             for key, _ in columns:
                 value = row[key]
@@ -413,4 +423,4 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
 
     @application.get("/admin", response_class=HTMLResponse)
     def admin_page():
-        return templates.get_template("admin.html").render(event=config["event"], organiser=config["organiser"], sizes=config["registration"]["tshirt_sizes"], categories=config["categories"])
+        return templates.get_template("admin.html").render(event=config["event"], organiser=config["organiser"], sizes=config["registration"]["tshirt_sizes"], categories=config["categories"], policy_version=POLICY_VERSION)

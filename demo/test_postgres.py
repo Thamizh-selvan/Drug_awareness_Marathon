@@ -62,16 +62,16 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     payload = cash_payload(50)
     cash = client.post("/api/admin/cash-registrations", json=payload)
     assert cash.status_code == 201, cash.text
-    assert cash.json()["participants"][0]["registration_number"] == "AK260001"
+    assert cash.json()["participants"][0]["registration_number"] == "AK00001"
     assert client.post("/api/admin/cash-registrations", json=payload).json() == cash.json()
     order, _ = register(client)
-    assert order["registration_number"] == "AK260051"
+    assert order["registration_number"] == "AK00051"
     assert deliver(client, secret, payment_event(order), "evt_postgres").status_code == 200
     assert deliver(client, secret, payment_event(order), "evt_postgres").json()["status"] == "duplicate"
     confirmed = client.get(f"/api/registrations/{order['id']}").json()
     assert confirmed["status"] == "CONFIRMED" and confirmed["pdf_ready"]
     assert client.get(f"/api/registrations/{order['id']}/bib.pdf").content.startswith(b"%PDF")
-    listed = client.get("/api/admin/registrations?query=AK260051").json()
+    listed = client.get("/api/admin/registrations?query=AK00051").json()
     assert listed["total"] == 1 and listed["items"][0]["bib"] == "TEST-000001"
     corrected = {**payload["participants"][0], "name": "Corrected Postgres Runner", "revision": 1}
     identifier = cash.json()["participants"][0]["id"]
@@ -95,7 +95,7 @@ def test_postgres_concurrency_and_large_number_format(postgres_site):
     assert responses[0].json() == responses[1].json()
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(lambda value: client.post("/api/admin/cash-registrations", json=value), [cash_payload(), cash_payload()]))
-    assert {response.json()["participants"][0]["registration_number"] for response in responses} == {"AK260002", "AK260003"}
+    assert {response.json()["participants"][0]["registration_number"] for response in responses} == {"AK00002", "AK00003"}
     with engine.begin() as connection:
         connection.execute(insert(numbers).values(id=12345, registration_id=str(uuid4())))
         assert connection.scalar(select(padded_number(numbers.c.id, 4)).where(numbers.c.id == 12345)) == "12345"

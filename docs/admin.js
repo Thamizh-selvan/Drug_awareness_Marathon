@@ -176,6 +176,7 @@
     const fields = [
       ['Registration ID', item.id], ['Participant', item.name], ['WhatsApp number', item.phone], ['Email', item.email],
       ['T-shirt printing name', item.tshirt_name], ['Date of birth', item.date_of_birth], ['Prize division', item.prize_division],
+      ['Age on race day', item.race_day_age ?? 'Not recorded'], ['Competitive prize age eligibility', item.competitive_prize_eligible == null ? 'Not recorded' : item.competitive_prize_eligible ? 'Eligible (subject to verification)' : 'Not eligible'],
       ['Rules version', item.policy_version || 'Not recorded'], ['Acknowledged at', item.policy_accepted_at ? date(item.policy_accepted_at) : 'Not recorded'],
       ['Rules accepted', item.rules_acknowledged ? 'Yes' : 'Not recorded'], ['No-refund policy accepted', item.no_refund_acknowledged ? 'Yes' : 'Not recorded'],
       ['Instagram self-confirmed', item.instagram_confirmed ? 'Yes' : 'Not recorded'], ['WhatsApp self-confirmed', item.whatsapp_confirmed ? 'Yes' : 'Not recorded'],
@@ -306,12 +307,13 @@
     if (!selectedItem) return;
     editForm.reset();
     for (const field of participantFields) editForm.elements.namedItem(field).value = selectedItem[field] || '';
-    for (const field of confirmations) editForm.elements.namedItem(field).checked = selectedItem[field] === true;
+    const currentRules = selectedItem.policy_version === document.body.dataset.policyVersion;
+    for (const field of confirmations) editForm.elements.namedItem(field).checked = currentRules && selectedItem[field] === true;
     updateParticipantRules(editForm);
     editForm.elements.category.disabled = true;
     editForm.elements.email.required = selectedItem.source !== 'cash';
     document.getElementById('edit-title').textContent = `Edit ${selectedItem.registration_number || 'participant'}`;
-    document.getElementById('edit-notice').textContent = selectedItem.policy_version ? '' : 'Rules were not previously recorded. Obtain participant confirmations before saving.';
+    document.getElementById('edit-notice').textContent = currentRules ? '' : 'Current rules have not been acknowledged. Obtain participant confirmations before saving.';
     dialog.close(); editDialog.showModal();
   });
   editForm.addEventListener('submit', async event => {

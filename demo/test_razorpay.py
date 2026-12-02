@@ -38,8 +38,10 @@ def test_participant_rules_preserve_printing_name_and_require_acknowledgements()
             ParticipantDetails(**{**payload, "tshirt_name": value})
     with pytest.raises(ValidationError):
         ParticipantDetails(**{**payload, "date_of_birth": "2010-02-30"})
-    config = {"event": {"date": "2026-12-27"}, "categories": [{"id": "3k", "label": "3K", "min_age": 13}, {"id": "7k", "label": "7K", "min_age": 16}]}
-    for category, boundary in (("3k", "2013-12-27"), ("7k", "2010-12-27")):
+    config = {"event": {"date": "2026-12-27"}, "categories": [{"id": "3k", "label": "3K", "min_age": 0}, {"id": "7k", "label": "7K", "min_age": 15}]}
+    for birthday in ("2020-12-27", "2011-12-27", "1950-01-01"):
+        validate_eligibility(ParticipantDetails(**{**payload, "date_of_birth": birthday, "guardian_consent": True}), config)
+    for category, boundary in (("7k", "2011-12-27"),):
         eligible = {**payload, "category": category, "date_of_birth": boundary, "guardian_consent": True}
         validate_eligibility(ParticipantDetails(**eligible), config)
         with pytest.raises(HTTPException):
@@ -86,7 +88,7 @@ def test_orders_are_server_owned_and_idempotent(payment_site):
     order, payload = register(client)
     again = client.post("/api/registrations", json=payload)
     assert again.json()["id"] == order["id"]
-    assert again.json()["registration_number"] == order["registration_number"] == "AK260001"
+    assert again.json()["registration_number"] == order["registration_number"] == "AK00001"
     assert gateway.order.create.call_count == 1
     assert gateway.order.create.call_args.args[0]["amount"] == 25000
     assert client.post("/api/registrations", json={**payload, "name": "Other Runner"}).status_code == 409
@@ -108,7 +110,7 @@ def test_address_is_required_stored_and_bound_to_request(payment_site):
         stored = connection.execute(select(entries).where(entries.c.id == order["id"])).mappings().one()
         assert {field: stored[field] for field in ADDRESS} == ADDRESS
         assert {field: stored[field] for field in PARTICIPANT_RULES} == PARTICIPANT_RULES
-        assert stored["policy_version"] == "2026-12-02" and stored["policy_accepted_at"]
+        assert stored["policy_version"] == "2026-12-02-r2" and stored["policy_accepted_at"]
     engine.dispose()
     for field in ADDRESS:
         missing = {key: value for key, value in payload.items() if key != field}
@@ -124,7 +126,7 @@ def test_address_is_required_stored_and_bound_to_request(payment_site):
     assert client.post("/api/registrations", json={**payload, "tshirt_name": payload["tshirt_name"].strip()}).status_code == 409
     for field in ("rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed"):
         assert client.post("/api/registrations", json={**payload, field: False}).status_code == 422
-    assert client.post("/api/registrations", json={**payload, "date_of_birth": "2013-12-28", "guardian_consent": True}).status_code == 422
+    assert client.post("/api/registrations", json={**payload, "category": "7k", "date_of_birth": "2011-12-28", "guardian_consent": True}).status_code == 422
 
 
 def test_registration_numbers_are_unique_before_payment(payment_site):
@@ -132,8 +134,8 @@ def test_registration_numbers_are_unique_before_payment(payment_site):
     first, _ = register(client)
     gateway.order.create.return_value["id"] = "order_" + token_hex(8)
     second, _ = register(client)
-    assert first["registration_number"] == "AK260001"
-    assert second["registration_number"] == "AK260002"
+    assert first["registration_number"] == "AK00001"
+    assert second["registration_number"] == "AK00002"
     assert first["status"] == second["status"] == "PENDING"
     assert first["bib"] is None
 
@@ -205,7 +207,7 @@ def test_capture_duplicate_paid_event_and_pdf(payment_site, caplog):
         page = pdf[0]
         text = page.get_textpage().get_text_range()
         assert "CONFIRMED - TEST PAYMENT" in text
-        assert "Registration number: AK260001" in text
+        assert "Registration number: AK00001" in text
         assert "3K: 3.4 km loop" in text
         assert "Annamalai" in text
         assert "T-shirt: 36" in text

@@ -10,26 +10,37 @@ from uuid import UUID, uuid4
 from fastapi import BackgroundTasks, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 import razorpay
-from sqlalchemy import Boolean, Column, Integer, LargeBinary, MetaData, String, Table, UniqueConstraint, func, insert, select, update
+from sqlalchemy import Boolean, Column, Index, Integer, LargeBinary, MetaData, String, Table, UniqueConstraint, delete, func, insert, select, update
 
 from demo.confirmations import confirmation_pdf, confirmation_email, send_email
 from demo.database import serialize_writes
 
 payment_metadata = MetaData()
-POLICY_VERSION = "2026-12-02"
+POLICY_VERSION = "2026-12-02-r2"
 ACKNOWLEDGEMENTS = ("rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed", "guardian_consent")
 numbers = Table("participant_numbers", payment_metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("registration_id", String, unique=True, nullable=False),
+    Column("code", String),
     sqlite_autoincrement=True,
 )
+number_code_index = Index("participant_number_code_unique", numbers.c.code, unique=True)
 
 
-def allocate_number(connection, identifier):
-    number = connection.scalar(select(numbers.c.id).where(numbers.c.registration_id == identifier))
-    if number is None:
+def allocate_number(connection, identifier, *, legacy=False):
+    existing = connection.execute(select(numbers).where(numbers.c.registration_id == identifier)).mappings().first()
+    if existing:
+        code = existing["code"] or f"AK26{existing['id']:04d}"
+        if not existing["code"]:
+            connection.execute(update(numbers).where(numbers.c.id == existing["id"]).values(code=code))
+        return code
+    while True:
         number = connection.execute(insert(numbers).values(registration_id=identifier)).inserted_primary_key[0]
-    return f"AK26{number:04d}"
+        code = f"AK26{number:04d}" if legacy else f"AK{number:05d}"
+        if not connection.scalar(select(numbers.c.id).where(numbers.c.code == code)):
+            connection.execute(update(numbers).where(numbers.c.id == number).values(code=code))
+            return code
+        connection.execute(delete(numbers).where(numbers.c.id == number))
 
 
 entries = Table(
@@ -109,13 +120,17 @@ class ParticipantDetails(BaseModel):
         return value
 
 
+def race_day_age(date_of_birth, config):
+    birthday = date.fromisoformat(date_of_birth)
+    event_date = date.fromisoformat(config["event"]["date"])
+    return event_date.year - birthday.year - ((event_date.month, event_date.day) < (birthday.month, birthday.day))
+
+
 def validate_eligibility(participant, config):
     category = next((item for item in config["categories"] if item["id"] == participant.category), None)
     if category is None:
         raise HTTPException(422, "Choose a valid event category.")
-    birthday = date.fromisoformat(participant.date_of_birth)
-    event_date = date.fromisoformat(config["event"]["date"])
-    age = event_date.year - birthday.year - ((event_date.month, event_date.day) < (birthday.month, birthday.day))
+    age = race_day_age(participant.date_of_birth, config)
     minimum = category["min_age"]
     if isinstance(minimum, int) and age < minimum:
         raise HTTPException(422, f"{category['label']} requires age {minimum}+ on event day.")
@@ -142,9 +157,9 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
 
     def public(entry):
         with engine.connect() as connection:
-            number = connection.scalar(select(numbers.c.id).where(numbers.c.registration_id == entry["id"]))
+            number = connection.scalar(select(numbers.c.code).where(numbers.c.registration_id == entry["id"]))
         return {"id": entry["id"], "name": entry["name"], "category": entry["category"].upper(), "status": entry["status"], "test_only": True,
-                "registration_number": f"AK26{number:04d}" if number else None,
+                "registration_number": number,
                 "bib": f"TEST-{entry['bib_number']:06d}" if entry["bib_number"] else None,
                 "amount_paise": entry["amount_paise"], "currency": entry["currency"]}
 
