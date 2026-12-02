@@ -1,19 +1,23 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from hashlib import sha256
 import json
 import logging
 import os
+from typing import Annotated, Literal
+import unicodedata
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 import razorpay
-from sqlalchemy import Column, Integer, LargeBinary, MetaData, String, Table, UniqueConstraint, func, insert, select, update
+from sqlalchemy import Boolean, Column, Integer, LargeBinary, MetaData, String, Table, UniqueConstraint, func, insert, select, update
 
 from demo.confirmations import confirmation_pdf, confirmation_email, send_email
 from demo.database import serialize_writes
 
 payment_metadata = MetaData()
+POLICY_VERSION = "2026-12-02"
+ACKNOWLEDGEMENTS = ("rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed", "guardian_consent")
 numbers = Table("participant_numbers", payment_metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("registration_id", String, unique=True, nullable=False),
@@ -34,6 +38,12 @@ entries = Table(
     Column("request_key", String, nullable=False), Column("name", String, nullable=False),
     Column("email", String, nullable=False), Column("category", String, nullable=False),
     Column("phone", String, nullable=False, server_default=""),
+    Column("tshirt_name", String, nullable=False, server_default=""),
+    Column("date_of_birth", String, nullable=False, server_default=""),
+    Column("prize_division", String, nullable=False, server_default=""),
+    Column("policy_version", String, nullable=False, server_default=""),
+    Column("policy_accepted_at", String, nullable=False, server_default=""),
+    *(Column(field, Boolean, nullable=False, server_default="false") for field in ACKNOWLEDGEMENTS),
     Column("area_name", String, nullable=False, server_default=""),
     Column("post", String, nullable=False, server_default=""),
     Column("taluk", String, nullable=False, server_default=""),
@@ -60,6 +70,14 @@ logger = logging.getLogger("event.payments")
 class ParticipantDetails(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=2, max_length=120)
+    tshirt_name: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=120)]
+    date_of_birth: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    prize_division: Literal["boys", "girls"]
+    rules_acknowledged: bool = Field(strict=True)
+    no_refund_acknowledged: bool = Field(strict=True)
+    instagram_confirmed: bool = Field(strict=True)
+    whatsapp_confirmed: bool = Field(strict=True)
+    guardian_consent: bool = Field(default=False, strict=True)
     email: EmailStr
     phone: str = Field(pattern=r"^\+91[6-9][0-9]{9}$")
     area_name: str = Field(min_length=2, max_length=120)
@@ -69,6 +87,42 @@ class ParticipantDetails(BaseModel):
     pincode: str = Field(pattern=r"^[1-9][0-9]{5}$")
     category: str
     shirt_size: str
+
+    @field_validator("tshirt_name")
+    @classmethod
+    def printable_name(cls, value):
+        if not value.strip() or any(unicodedata.category(character).startswith("C") for character in value):
+            raise ValueError("Enter a non-empty, single-line T-shirt printing name without control characters.")
+        return value
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def valid_birth_date(cls, value):
+        date.fromisoformat(value)
+        return value
+
+    @field_validator("rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed")
+    @classmethod
+    def acknowledgement_required(cls, value):
+        if value is not True:
+            raise ValueError("Participant acknowledgement is required.")
+        return value
+
+
+def validate_eligibility(participant, config):
+    category = next((item for item in config["categories"] if item["id"] == participant.category), None)
+    if category is None:
+        raise HTTPException(422, "Choose a valid event category.")
+    birthday = date.fromisoformat(participant.date_of_birth)
+    event_date = date.fromisoformat(config["event"]["date"])
+    age = event_date.year - birthday.year - ((event_date.month, event_date.day) < (birthday.month, birthday.day))
+    minimum = category["min_age"]
+    if isinstance(minimum, int) and age < minimum:
+        raise HTTPException(422, f"{category['label']} requires age {minimum}+ on event day.")
+    if age < 0:
+        raise HTTPException(422, "Check the participant's date of birth.")
+    if age < 18 and not participant.guardian_consent:
+        raise HTTPException(422, "A parent or guardian must consent for participants under 18.")
 
 
 class Registration(ParticipantDetails):
@@ -136,21 +190,22 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
             raise HTTPException(503, "Razorpay test checkout is not configured.")
         if payload.test_only is not True or payload.category not in config["routes"] or payload.shirt_size not in config["registration"]["tshirt_sizes"]:
             raise HTTPException(422, "Choose a valid test category, size and consent.")
+        validate_eligibility(payload, config)
         amount = amounts[payload.category]
         owner = owner_hash(request)
         with engine.begin() as connection:
             serialize_writes(connection)
             entry = connection.execute(select(entries).where(entries.c.owner_hash == owner, entries.c.request_key == str(payload.request_key))).mappings().first()
             if entry:
-                if any(entry[field] != str(getattr(payload, field)) for field in ("name", "email", "phone", "area_name", "post", "taluk", "district", "pincode", "category", "shirt_size")):
+                if any(entry[field] != value for field, value in payload.model_dump(mode="json", exclude={"request_key", "test_only"}).items()):
                     raise HTTPException(409, "Request key already used with different details.")
                 if not entry["order_id"]:
                     raise HTTPException(409, "Order creation needs reconciliation. Do not retry payment; contact the organiser.")
             else:
-                if connection.scalar(select(func.count()).select_from(entries)) >= 1000:
-                    raise HTTPException(503, "Test registration limit reached.")
                 identifier = str(uuid4())
-                connection.execute(insert(entries).values(id=identifier, owner_hash=owner, request_key=str(payload.request_key), name=payload.name, email=str(payload.email), phone=payload.phone, area_name=payload.area_name, post=payload.post, taluk=payload.taluk, district=payload.district, pincode=payload.pincode, category=payload.category, shirt_size=payload.shirt_size, amount_paise=amount, currency="INR", status="CREATING_ORDER", created_at=datetime.now(timezone.utc).isoformat()))
+                now = datetime.now(timezone.utc).isoformat()
+                details = payload.model_dump(mode="json", exclude={"request_key", "test_only"})
+                connection.execute(insert(entries).values(**details, id=identifier, owner_hash=owner, request_key=str(payload.request_key), amount_paise=amount, currency="INR", status="CREATING_ORDER", created_at=now, policy_version=POLICY_VERSION, policy_accepted_at=now))
                 entry = connection.execute(select(entries).where(entries.c.id == identifier)).mappings().one()
                 allocate_number(connection, identifier)
             entry = dict(entry)

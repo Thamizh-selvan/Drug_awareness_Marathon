@@ -174,7 +174,12 @@
     document.getElementById('edit-participant').hidden = !['cash', 'razorpay'].includes(item.source);
     const values = document.getElementById('detail-values'); values.replaceChildren();
     const fields = [
-      ['Registration ID', item.id], ['Participant', item.name], ['Phone', item.phone], ['Email', item.email],
+      ['Registration ID', item.id], ['Participant', item.name], ['WhatsApp number', item.phone], ['Email', item.email],
+      ['T-shirt printing name', item.tshirt_name], ['Date of birth', item.date_of_birth], ['Prize division', item.prize_division],
+      ['Rules version', item.policy_version || 'Not recorded'], ['Acknowledged at', item.policy_accepted_at ? date(item.policy_accepted_at) : 'Not recorded'],
+      ['Rules accepted', item.rules_acknowledged ? 'Yes' : 'Not recorded'], ['No-refund policy accepted', item.no_refund_acknowledged ? 'Yes' : 'Not recorded'],
+      ['Instagram self-confirmed', item.instagram_confirmed ? 'Yes' : 'Not recorded'], ['WhatsApp self-confirmed', item.whatsapp_confirmed ? 'Yes' : 'Not recorded'],
+      ['Guardian consent', item.guardian_consent ? 'Yes' : 'Not recorded / not required'],
       ['Registration number', item.registration_number], ['School / group', item.group_name], ['Cash receipt', item.receipt_reference],
       ['Area name', item.area_name], ['Post', item.post], ['Taluk', item.taluk], ['District', item.district], ['PIN code', item.pincode],
       ['Source', item.source], ['Category', item.category.toUpperCase()], ['T-shirt size', item.shirt_size],
@@ -185,16 +190,33 @@
     for (const [label, value] of fields) {
       const term = document.createElement('dt'); term.textContent = label;
       const detail = document.createElement('dd'); detail.textContent = value || '-'; values.append(term, detail);
+      if (label === 'T-shirt printing name') detail.classList.add('printing-name');
     }
     dialog.showModal();
   });
   document.getElementById('close-details').addEventListener('click', () => dialog.close());
-  const participantFields = ['name', 'email', 'phone', 'category', 'shirt_size', 'area_name', 'post', 'taluk', 'district', 'pincode'];
+  const participantFields = ['name', 'email', 'phone', 'category', 'shirt_size', 'area_name', 'post', 'taluk', 'district', 'pincode', 'tshirt_name', 'date_of_birth', 'prize_division'];
+  const confirmations = ['rules_acknowledged', 'no_refund_acknowledged', 'instagram_confirmed', 'whatsapp_confirmed', 'guardian_consent'];
   function participantFrom(form) {
-    const participant = Object.fromEntries(participantFields.map(field => [field, form.elements.namedItem(field).value.trim()]));
+    const participant = Object.fromEntries(participantFields.map(field => [field, field === 'tshirt_name' ? form.elements.namedItem(field).value : form.elements.namedItem(field).value.trim()]));
+    for (const field of confirmations) participant[field] = form.elements.namedItem(field).checked;
     participant.email ||= null;
     if (/^[6-9][0-9]{9}$/.test(participant.phone)) participant.phone = '+91' + participant.phone;
     return participant;
+  }
+  function updateParticipantRules(form) {
+    const eventDate = document.body.dataset.eventDate;
+    const birthday = form.elements.namedItem('date_of_birth');
+    const minimum = Number(form.elements.category.selectedOptions[0].dataset.minAge);
+    birthday.max = `${Number(eventDate.slice(0, 4)) - minimum}${eventDate.slice(4)}`;
+    form.elements.guardian_consent.required = Boolean(birthday.value && birthday.value > `${Number(eventDate.slice(0, 4)) - 18}${eventDate.slice(4)}`);
+    const printingName = form.elements.tshirt_name;
+    printingName.setCustomValidity(!printingName.value.trim() || /\p{C}/u.test(printingName.value) ? 'Enter a single-line printing name without control characters.' : '');
+    form.querySelector('output.printing-name').textContent = printingName.value;
+  }
+  for (const form of [cashForm, editForm]) {
+    form.addEventListener('input', () => updateParticipantRules(form));
+    form.addEventListener('change', () => updateParticipantRules(form));
   }
   function updateCashTotal() {
     const bulk = cashForm.elements.entry_mode.value === 'csv';
@@ -216,7 +238,7 @@
     cashKey = crypto.randomUUID(); cashPreview.replaceChildren();
     document.getElementById('cash-results').replaceChildren(); document.getElementById('cash-results').hidden = true;
     document.getElementById('cash-inputs').disabled = false; document.getElementById('cash-notice').textContent = '';
-    switchCashMode(); cashDialog.showModal();
+    switchCashMode(); updateParticipantRules(cashForm); cashDialog.showModal();
   });
   cashForm.addEventListener('change', event => {
     if (event.target.name === 'entry_mode') switchCashMode();
@@ -236,8 +258,10 @@
       cashPlayers = result.participants; cashTotal = result.total_paise;
       for (const player of cashPlayers) {
         const row = document.createElement('tr');
-        cell(row, player.name); cell(row, `${player.category.toUpperCase()} / ${player.shirt_size}`); cell(row, [player.phone, player.email].filter(Boolean).join(' / '));
-        cell(row, [player.area_name, player.post, player.taluk, player.district, player.pincode].join(', ')); cashPreview.append(row);
+        cell(row, player.name); cell(row, player.tshirt_name).classList.add('printing-name'); cell(row, `${player.date_of_birth} / ${player.prize_division}`);
+        cell(row, `${player.category.toUpperCase()} / ${player.shirt_size}`); cell(row, [player.phone, player.email].filter(Boolean).join(' / '));
+        cell(row, [player.area_name, player.post, player.taluk, player.district, player.pincode].join(', '));
+        cell(row, `Rules, no-refund policy, Instagram and WhatsApp accepted. Guardian: ${player.guardian_consent ? 'Yes' : 'Not required'}`); cashPreview.append(row);
       }
       document.getElementById('cash-notice').textContent = '';
     } catch (error) { if (csrf === session && current === importSequence) document.getElementById('cash-notice').textContent = error.message; }
@@ -282,10 +306,13 @@
     if (!selectedItem) return;
     editForm.reset();
     for (const field of participantFields) editForm.elements.namedItem(field).value = selectedItem[field] || '';
+    for (const field of confirmations) editForm.elements.namedItem(field).checked = selectedItem[field] === true;
+    updateParticipantRules(editForm);
     editForm.elements.category.disabled = true;
     editForm.elements.email.required = selectedItem.source !== 'cash';
     document.getElementById('edit-title').textContent = `Edit ${selectedItem.registration_number || 'participant'}`;
-    document.getElementById('edit-notice').textContent = ''; dialog.close(); editDialog.showModal();
+    document.getElementById('edit-notice').textContent = selectedItem.policy_version ? '' : 'Rules were not previously recorded. Obtain participant confirmations before saving.';
+    dialog.close(); editDialog.showModal();
   });
   editForm.addEventListener('submit', async event => {
     event.preventDefault();

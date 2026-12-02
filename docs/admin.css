@@ -61,13 +61,15 @@ dd { margin: 0; overflow-wrap: anywhere; }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .participant-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 18px 0; }
 .participant-fields label, .participant-fields input, .participant-fields select { min-width: 0; }
+.participant-confirmations { grid-column: 1 / -1; }
+.printing-name { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mode-select { display: flex; flex-wrap: wrap; gap: 18px; border-block: 1px solid var(--line); padding: 12px 0; }
 .mode-select label, .cash-consent { flex-direction: row; align-items: center; gap: 8px; }
 .mode-select input, .cash-consent input { width: 18px; height: 18px; min-height: 18px; flex: 0 0 auto; }
 .cash-consent { margin: 16px 0; }
 #cash-dialog { width: min(860px, calc(100% - 32px)); }
 #cash-import .actions { margin: 18px 0; }
-.cash-preview { min-width: 580px; }
+.cash-preview { min-width: 1000px; }
 #cash-total { font-weight: 700; }
 #cash-results { padding-left: 24px; overflow-wrap: anywhere; }
 #cash-notice, #edit-notice { color: var(--red); overflow-wrap: anywhere; }

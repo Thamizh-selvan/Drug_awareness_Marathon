@@ -151,7 +151,14 @@
     @keyframes medal-light { to { transform: translateX(80%) rotate(-20deg); } }
     @media (prefers-reduced-motion: reduce) { .medal-card::after { display: none; } }
     .registration { background: transparent; }
-    #test-registration { max-width: 520px; }
+    #test-registration { max-width: 520px; background: #133c33; }
+    #rules, #legal { background: #133c33; }
+    .printing-name { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .prize-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 32px; }
+    .prize-tables table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; background: #10392f; }
+    .prize-tables th, .prize-tables td { padding: 12px 6px; border-bottom: 1px solid currentColor; overflow-wrap: anywhere; }
+    #rules h3, #legal h3 { margin-top: 28px; }
+    #rules p, #legal p { margin-bottom: 16px; }
     #test-confirmation img { display: block; width: 240px; max-width: 100%; height: auto; aspect-ratio: 1024 / 559; margin: 20px 0; }
     #test-confirmation a { display: inline-flex; min-height: 44px; align-items: center; margin-right: 24px; }
     .bib-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
@@ -290,7 +297,7 @@
     <p class="phase">DEMO / SIMULATED PAYMENTS / NOT A RACE REGISTRATION</p>
     <header><div class="inner">
       <a class="brand" href="/"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="40px" width="40" height="40" alt="{{ organiser.logo_alt_en }}"><span data-copy="name">{{ event.name_en }}</span></a>
-      <nav aria-label="Main"><a href="/#lanes">The race</a><a href="/#route">Routes</a><a href="/about">About</a><a href="/contact">Contact</a></nav>
+      <nav aria-label="Main"><a href="/#lanes">The race</a><a href="/#route">Routes</a><a href="/terms">Rules</a><a href="/about">About</a><a href="/contact">Contact</a></nav>
       <button class="language-button tamil" id="language-toggle" type="button" lang="ta" title="Switch event and organiser text to Tamil">தமிழ்</button>
     </div></header>
     <main id="main-content">
@@ -348,14 +355,25 @@
       </div></section>
       <section id="test-checkout"><div class="inner">
         <h2>Razorpay test checkout</h2><p class="status">Test mode only. Use fictional details. No real payment or valid race entry. Category amount: <strong id="test-amount">--</strong>.</p>
-        <form id="test-registration"><label class="field">Test runner name<input name="test-name" required minlength="2" maxlength="120" autocomplete="off"></label>
+        <form id="test-registration" data-event-date="{{ event.date }}"><label class="field">Test runner name<input name="test-name" required minlength="2" maxlength="120" autocomplete="off"></label>
+          <label class="field">T-shirt printing name<input name="test-tshirt_name" required maxlength="120" autocomplete="off" spellcheck="false" aria-describedby="printing-name-review"></label>
+          <p id="printing-name-review">Printing name: <output id="printing-name-preview" class="printing-name"></output></p>
+          <label class="field">Date of birth<input name="test-date_of_birth" type="date" required autocomplete="off"></label>
+          <label class="field">Prize division<select name="test-prize_division" required><option value="">Choose division</option><option value="boys">Boys</option><option value="girls">Girls</option></select></label>
           <label class="field">Test email<input name="test-email" type="email" required maxlength="254" autocomplete="off" placeholder="runner@example.com"></label>
-          <label class="field">Mobile number (+91)<input name="test-phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" minlength="10" maxlength="10" required autocomplete="off" title="Enter a 10-digit Indian mobile number"></label>
+          <label class="field">Active WhatsApp number (+91)<input name="test-phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" minlength="10" maxlength="10" required autocomplete="off" title="Enter a 10-digit Indian WhatsApp mobile number"></label>
           {% for field, label in [('area_name', 'Area name'), ('post', 'Post'), ('taluk', 'Taluk'), ('district', 'District')] %}<label class="field">{{ label }}<input name="test-{{ field }}" required minlength="2" maxlength="120" autocomplete="off"></label>{% endfor %}
           <label class="field">PIN code<input name="test-pincode" inputmode="numeric" pattern="[1-9][0-9]{5}" minlength="6" maxlength="6" required autocomplete="off"></label>
-          <label class="field">Category<select name="test-category">{% for category in data.categories %}<option value="{{ category.id }}">{{ category.label }} / INR {{ category.fee_inr }}</option>{% endfor %}</select></label>
+          <label class="field">Category<select name="test-category">{% for category in data.categories %}<option value="{{ category.id }}" data-min-age="{{ category.min_age }}">{{ category.label }} / INR {{ category.fee_inr }} / {{ category.min_age }}+</option>{% endfor %}</select></label>
           <label class="field">T-shirt size<select name="test-shirt" required><option value="">Choose size</option>{% for size in data.registration.tshirt_sizes %}<option>{{ size }}</option>{% endfor %}</select></label>
-          <label class="demo-consent"><input name="test-consent" type="checkbox" required><span>I consent to storing these fictional test details and receiving a test confirmation email when email delivery is configured.</span></label>
+          <div id="registration-rules">
+            {% include 'event-rules.html' %}
+            <h3>Participant declaration</h3>
+            <p>By accepting below, I confirm that the participant details and exact T-shirt printing name are correct, the supplied WhatsApp number is active, and I have followed <a href="{{ organiser.instagram_url }}" target="_blank" rel="noopener noreferrer">{{ organiser.instagram_label }}</a>. These are self-confirmations, not verified account checks.</p>
+            <p id="registration-guardian-declaration" hidden>For this participant under 18, I confirm that I am their parent or guardian and consent to their participation.</p>
+            <p>This checkout is a test, not a valid race entry or real payment. I consent to storing these fictional test details and receiving a test confirmation email when delivery is configured, as described in the <a href="/privacy" target="_blank" rel="noopener">privacy information</a>.</p>
+          </div>
+          <label class="demo-consent"><input name="test-consent" type="checkbox" required><span>I have read and accept all the rules and declarations above, including the no-refund policy and, where applicable, parent/guardian consent.</span></label>
           <button id="test-pay" class="demo-button" type="submit" disabled>Open Razorpay test checkout</button>
         </form>
         <p id="test-registration-number" hidden></p><p id="test-payment-status" role="status">Checking test checkout availability...</p>
@@ -371,9 +389,11 @@
       </div></section>
       <section id="prizes"><div class="inner">
         <div class="section-heading"><h2>Something to run for</h2><span class="marker">05 / 5K</span></div>
-        <p class="prize-total" data-copy="prize"></p><p>Total prize pool. Category and award details soon.</p>
-        <div class="podium" aria-label="Illustrative podium; award allocations not announced"><div><strong>02</strong><small>Details soon</small></div><div><strong>01</strong><small>Details soon</small></div><div><strong>03</strong><small>Details soon</small></div></div>
+        <p>Separate Boys and Girls awards in each category.</p>
+        <div class="prize-tables">{% for category in data.categories %}<div><h3>{{ category.label }} prizes</h3><table aria-label="{{ category.label }} prize distribution"><thead><tr><th scope="col">Place</th><th scope="col">Boys</th><th scope="col">Girls</th></tr></thead><tbody>{% for amount in category.cash_prizes_inr %}<tr><th scope="row">{{ loop.index }}</th><td>INR {{ '{:,}'.format(amount) }}</td><td>INR {{ '{:,}'.format(amount) }}</td></tr>{% endfor %}<tr><th scope="row">4-10</th><td>Special Prize</td><td>Special Prize</td></tr><tr><th scope="row">11-20</th><td>Gift</td><td>Gift</td></tr></tbody></table></div>{% endfor %}</div>
+        <p>Aadhaar original or digital copy must be presented privately to organizers for prize verification. Do not upload Aadhaar to this website.</p>
       </div></section>
+      <section id="rules"><div class="inner">{% include 'event-rules.html' %}</div></section>
       <section id="medal"><div class="inner">
         <h2>{{ data.medal.title_en }}</h2><p class="tamil" lang="ta">{{ data.medal.title_ta }}</p>
         <figure class="medal-card"><picture><source type="image/webp" srcset="/medal/finisher-medal-480.webp 480w, /medal/finisher-medal-768.webp 768w, {{ data.medal.image }} 1024w" sizes="(max-width: 600px) 90vw, 740px"><img src="{{ data.medal.fallback }}" srcset="/medal/finisher-medal-480.jpg 480w, /medal/finisher-medal-768.jpg 768w, {{ data.medal.fallback }} 1024w" sizes="(max-width: 600px) 90vw, 740px" alt="{{ data.medal.alt_en }}" width="1024" height="559" loading="lazy"></picture></figure>
@@ -383,10 +403,10 @@
         <div class="section-heading"><h2>Before the start</h2><span class="marker">06 / 6K</span></div>
         <details><summary>When and where is the event?</summary><p data-copy="date"></p><p data-copy="venue"></p><p>Start and reporting times are to be announced.</p></details>
         <details><summary>How long are the courses?</summary>{% for category, route in data.routes.items() %}<p>{{ category|upper }}: {{ '%.1f'|format(route.distance_m / 1000) }} km loop. <a href="https://www.openstreetmap.org/?mlat={{ route.start_finish.lat }}&mlon={{ route.start_finish.lng }}#map=17/{{ route.start_finish.lat }}/{{ route.start_finish.lng }}">Start &amp; finish: School ground (map link)</a></p>{% endfor %}</details>
-        <details><summary>What is the entry fee, and can children join?</summary><p>{% for category in data.categories %}{{ category.label }}: INR {{ category.fee_inr }}{% if not loop.last %}; {% endif %}{% endfor %}. Minimum ages and guardian requirements will be published before registration opens. Payments remain in test mode.</p></details>
+        <details><summary>What is the entry fee, and can children join?</summary><p>{% for category in data.categories %}{{ category.label }}: INR {{ category.fee_inr }}, ages {{ category.min_age }}+{% if not loop.last %}; {% endif %}{% endfor %}. Age is measured on race day. Under-18s need parent or guardian consent. No overall participant limit. Payments remain in test mode.</p></details>
         <details><summary>What is included with registration?</summary><p>Inclusions and bib collection arrangements are awaiting organiser confirmation.</p></details>
         <details><summary>What if payment succeeds but my bib is not ready?</summary><p>A bib is issued only after server confirmation. The registration page will show a pending state while payment is being confirmed.</p></details>
-        <details><summary>Can I cancel or change my category?</summary><p>Cancellation, refund and category-change policies are under review and will be available before registration opens.</p></details>
+        <details><summary>Can I cancel or change my category?</summary><p>Fees are non-refundable, subject to mandatory legal rights and correction of duplicate or erroneous collections. Contact the organizers for category-change enquiries. <a href="/refund">Cancellation and postponement policy</a>.</p></details>
         <details><summary>Who do I contact?</summary><div class="compact-contacts">{% for contact in contacts %}<a href="tel:{{ contact.phone }}">{{ contact.name_en }} / <span lang="ta">{{ contact.name_ta }}</span> · {{ contact.display_phone }}</a>{% endfor %}</div></details>
       </div></section>
       <section id="community"><div class="inner">
@@ -403,7 +423,21 @@
         <p class="demo-note">Organiser / merchant: {{ organiser.legal_name }}. Legal entity verification pending.</p>
       </div></section>
       <section id="association" class="{% if page == 'about' %}active-page{% endif %}"><div class="inner"><h1>About the association</h1><div class="association-intro"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="160px" loading="lazy" width="160" height="160" alt="{{ organiser.logo_alt_en }}"><div><h2 data-org="name">{{ organiser.name_en }}</h2><p class="tamil" lang="ta">{{ organiser.name_ta }}</p><p>{{ organiser.affiliate }}</p><a href="{{ organiser.instagram_url }}">{{ organiser.instagram_label }}</a></div></div><p class="status">Association profile pending: the organisers will provide their approved introduction here.</p></div></section>
-      <section id="legal" class="{% if page in ['terms', 'privacy', 'refund', 'pricing'] %}active-page{% endif %}"><div class="inner"><h1>{{ heading }}</h1><p>Organiser / merchant: <strong>{{ organiser.legal_name }}</strong></p><p class="status">Draft information. Real registration and payments are not open.</p>{% if page == 'pricing' %}<ul>{% for category in data.categories %}<li>{{ category.label }}: INR {{ category.fee_inr }}</li>{% endfor %}</ul><p>Checkout remains in test mode; no real money is collected. Inclusions and registration opening dates await organiser confirmation.</p>{% elif page == 'privacy' %}<p>The simulator stores a test name, phone number, category, shirt size and simulated payment outcome. Payer registrations also store email, area name, post, taluk, district, PIN code and a registration number. Online records include provider order/payment references and confirmation records. Admin cash entries include school/group and receipt details. Administrators can correct contact/address details and shirt size, and export participant data. Changes are audited without copying participant values into the audit log. Name, email and phone are passed to Razorpay checkout; address fields remain on this server. Do not enter real participant or payment information in this preview. Use “Clear my demo entries” to remove simulator records; this does not delete payer or admin cash registrations. The full participant privacy policy is awaiting organiser review.</p>{% elif page == 'refund' %}<p>No real payment is collected by the demo. Refund eligibility, request windows and processing times for the event are awaiting organiser confirmation.</p>{% else %}<p>Eligibility, guardian consent, medical declarations, liability terms and event changes require organiser review before registration opens.</p>{% endif %}<div class="compact-contacts">{% for contact in contacts %}<a href="tel:{{ contact.phone }}">{{ contact.name_en }} · {{ contact.display_phone }}</a>{% endfor %}</div></div></section>
+      <section id="legal" class="{% if page in ['terms', 'privacy', 'refund', 'pricing'] %}active-page{% endif %}"><div class="inner">
+        <h1>{{ heading }}</h1><p>Organiser / merchant: <strong>{{ organiser.legal_name }}</strong></p>
+        <p class="status">Online registration and live payments are not open. Checkout remains in test mode.</p>
+        {% if page == 'pricing' %}
+        <ul>{% for category in data.categories %}<li>{{ category.label }}: INR {{ category.fee_inr }}, ages {{ category.min_age }}+</li>{% endfor %}</ul>
+        <p>No overall participant limit. Category inclusions and registration dates await organizer confirmation. <a href="/terms">Rules &amp; Regulations</a> and the <a href="/refund">no-refund policy</a> apply.</p>
+        {% elif page == 'privacy' %}
+        <h2>Participant data</h2><p>The simulator stores a test name, phone, category, T-shirt size and simulated payment outcome. Online and organizer cash registrations also store a separate T-shirt printing name, date of birth for age eligibility, Boys/Girls prize division, WhatsApp number, email where supplied, area name, post, taluk, district, PIN code and registration number. Rules and no-refund acknowledgements, Instagram and WhatsApp self-confirmations, guardian consent, policy version and acceptance time are recorded.</p>
+        <h2>Use and access</h2><p>Organizers use these details for registration, T-shirt customization, eligibility, prize administration and event communications by phone, SMS/WhatsApp and official Instagram. Authorized administrators can view, correct and export participant details. Cash entries include school/group and receipt details; online records include provider references and confirmation records. Changes are audited without copying participant values into the audit log.</p>
+        <p>Name, email and phone are passed to Razorpay test checkout. Printing name, date of birth, address and acknowledgements are not sent in checkout prefill. Instagram following and WhatsApp activity are self-confirmed; the website does not verify those accounts.</p>
+        <h2>Aadhaar</h2><p>No Aadhaar number, scan or document is collected or stored by this website. Present the physical original or digital copy privately to organizers only for prize verification.</p>
+        <h2>Contact and corrections</h2><p>Contact the organizers below for corrections or data-handling requests. Use fictional information in the public preview. Clearing simulator entries does not delete online or organizer cash registrations. Retention periods and the complete operational privacy policy require organizer confirmation before live online registration.</p>
+        {% else %}{% include 'event-rules.html' %}{% endif %}
+        <div class="compact-contacts">{% for contact in contacts %}<a href="tel:{{ contact.phone }}">{{ contact.name_en }} · {{ contact.display_phone }}</a>{% endfor %}</div>
+      </div></section>
       <section id="volunteer" class="{% if page == 'volunteer' %}active-page{% endif %}"><div class="inner"><h1>Volunteer course information</h1>{% for category, route in data.routes.items() %}<h2>{{ category|upper }}</h2><p>{{ category|upper }}: {{ '%.1f'|format(route.distance_m / 1000) }} km loop / {{ route.direction }}</p><p><a href="https://www.openstreetmap.org/?mlat={{ route.start_finish.lat }}&mlon={{ route.start_finish.lng }}#map=17/{{ route.start_finish.lat }}/{{ route.start_finish.lng }}">Start &amp; finish: School ground (map link)</a></p><p>Water: {{ route.water_km|join(' / ') }} km</p>{% endfor %}<p>Assignments and reporting times await organiser confirmation.</p></div></section>
     </main>
     <footer><div class="inner">
@@ -413,9 +447,6 @@
       <div class="footer-links"><a href="/about">About</a><a href="/contact">Contact</a><a href="/pricing">Pricing</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund">Cancellation / Refund</a></div>
       <div class="legal-list" hidden>
         <details id="about"><summary>About / draft outline</summary><p>Organiser identity, community purpose and event background will be reviewed before publication.</p></details>
-        <details id="terms"><summary>Terms / draft outline</summary><p>DRAFT - review before go-live. Eligibility, guardian consent, medical declaration, liability waiver and event changes require organiser review.</p></details>
-        <details id="privacy"><summary>Privacy / draft outline</summary><p>DRAFT - review before go-live. Registration data use, processors, retention, participant rights and DPDP consent will be stated in the full policy.</p></details>
-        <details id="refund"><summary>Cancellation and refund / draft outline</summary><p>DRAFT - review before go-live. Refund eligibility, request window and processing timelines in days are awaiting confirmation.</p></details>
       </div>
       <p>© {{ event.date[:4] }} {{ organiser.name_en }}</p>
       <p class="muted" style="margin-top:24px"><a href="design.md">Design specification</a> / <a href="research.md">Research notes</a></p>
@@ -465,7 +496,8 @@
       const title = document.createElement('strong');
       title.textContent = `${category.label}: ${(window.publicEvent.routes[category.id].distance_m / 1000).toFixed(1)} km loop`;
       info.append(title);
-      ['Fee: To be announced', 'Slots: To be announced', 'Minimum age: To be announced'].forEach(text => {
+      const details = window.publicEvent.categories.find(item => item.id === category.id);
+      [`Fee: INR ${new Intl.NumberFormat('en-IN').format(details.fee_inr)}`, details.slot_cap == null ? 'Slots: No overall limit' : `Slots: ${details.slot_cap}`, `Minimum age: ${details.min_age}+ on race day`].forEach(text => {
         const detail = document.createElement('small');
         detail.textContent = text;
         info.append(detail);

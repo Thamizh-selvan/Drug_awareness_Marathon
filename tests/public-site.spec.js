@@ -2,6 +2,13 @@ import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 
+async function fillParticipantRules(page) {
+  await page.locator('[name="test-tshirt_name"]').fill('  Tamil Runner  ');
+  await page.locator('[name="test-date_of_birth"]').fill('2000-01-01');
+  await page.locator('[name="test-prize_division"]').selectOption('girls');
+  await page.locator('[name="test-consent"]').check();
+}
+
 test('all public pages use the configured brand and named contacts', async ({ page, request }) => {
   const config = await (await request.get('/api/event')).json();
   for (const path of ['/', '/about', '/contact', '/terms', '/privacy', '/refund', '/pricing', '/volunteer']) {
@@ -59,6 +66,12 @@ test('capture branded views and check both routes at mobile and desktop sizes', 
       await page.locator('#route-profile').screenshot({ path: `${directory}/elevation-${route}.png`, style: '.track { visibility: hidden; }' });
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(page.locator('#prizes table')).toHaveCount(2);
+    await expect(page.locator('#prizes')).toContainText('INR 3,500');
+    await expect(page.locator('#prizes')).toContainText('INR 7,000');
+    await expect(page.locator('#rules')).toContainText('Sundaram Hospital');
+    await expect(page.locator('#rules')).toContainText('no overall participant limit');
+    for (const section of ['prizes', 'rules']) await page.locator(`#${section}`).screenshot({ path: `${directory}/${section}.png`, style: '.track { visibility: hidden; }' });
     await page.locator('#medal').scrollIntoViewIfNeeded();
     await expect(page.locator('#medal picture img')).toBeVisible();
     expect(await page.locator('#medal picture img').evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
@@ -88,7 +101,18 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   });
   await page.goto('/');
   await page.locator('[name="test-name"]').fill('Demo Browser Runner');
+  await expect(page.locator('#lane-options')).not.toContainText('To be announced');
+  for (const [category, fee, age] of [['3k', 250, 13], ['7k', 300, 16]]) {
+    const lane = page.locator(`.lane:has(input[value="${category}"])`);
+    await expect(lane).toContainText(`Fee: INR ${fee}`);
+    await expect(lane).toContainText('Slots: No overall limit');
+    await expect(lane).toContainText(`Minimum age: ${age}+ on race day`);
+  }
+  await expect(page.locator('#test-registration input[type="checkbox"]')).toHaveCount(1);
+  await expect(page.locator('#registration-rules')).toContainText('Payment and no-refund policy');
+  await expect(page.locator('#registration-rules')).toContainText('Sundaram Hospital');
   await page.locator('[name="test-email"]').fill('runner@example.com');
+  await fillParticipantRules(page);
   for (const [field, value] of Object.entries({ area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' })) await page.locator(`[name="test-${field}"]`).fill(value);
   await expect(page.locator('[name="test-shirt"] option')).toHaveCount(13);
   await expect(page.locator('#test-amount')).toContainText('250.00');
@@ -100,6 +124,16 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   await page.locator('#test-pay').click();
   expect(submitted).toBeUndefined();
   await page.locator('[name="test-phone"]').fill('9000090000');
+  await page.locator('[name="test-consent"]').uncheck();
+  await page.locator('#test-pay').click();
+  expect(submitted).toBeUndefined();
+  await page.locator('[name="test-consent"]').check();
+  await page.locator('[name="test-date_of_birth"]').fill('2010-12-28');
+  await expect(page.locator('#registration-guardian-declaration')).toBeVisible();
+  await page.locator('#test-pay').click();
+  expect(submitted).toBeUndefined();
+  await page.locator('[name="test-date_of_birth"]').fill('2000-01-01');
+  await expect(page.locator('#registration-guardian-declaration')).toBeHidden();
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     await mkdir(`artifacts/v2/${width}`, { recursive: true });
@@ -108,6 +142,8 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   }
   await page.locator('#test-pay').click();
   expect(submitted).toMatchObject({ phone: '+919000090000', category: '7k', shirt_size: '50', area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' });
+  expect(submitted).toMatchObject({ tshirt_name: '  Tamil Runner  ', date_of_birth: '2000-01-01', prize_division: 'girls', rules_acknowledged: true, no_refund_acknowledged: true, instagram_confirmed: true, whatsapp_confirmed: true, guardian_consent: false });
+  expect(Object.keys(submitted).some(field => field.includes('aadhaar'))).toBe(false);
   await expect(page.locator('#test-registration-number')).toHaveText('Registration number: AK260001');
   expect(submitted).not.toHaveProperty('amount_paise');
   await expect(page.locator('#test-payment-status')).toContainText('PENDING');
@@ -137,6 +173,7 @@ test('Razorpay sandbox checkout smoke', async ({ page }) => {
     await page.locator('#test-new').click();
     await page.locator('[name="test-name"]').fill(`Smoke Test ${category.toUpperCase()}`);
     await page.locator('[name="test-email"]').fill('runner@example.com');
+    await fillParticipantRules(page);
     for (const [field, value] of Object.entries({ area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' })) await page.locator(`[name="test-${field}"]`).fill(value);
     await page.locator('[name="test-phone"]').fill('9000090000');
     await page.locator('[name="test-category"]').selectOption(category);

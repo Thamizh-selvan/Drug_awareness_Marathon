@@ -185,6 +185,16 @@ class CheckoutTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.check_assets(root / "frontend/public")
 
+    def test_confirmed_rules_and_prizes_are_public(self):
+        rules = self.client.get("/terms").text
+        for expected in ("age 13", "age 16", "Sundaram Hospital", "non-refundable", "duplicate or erroneous", "No cash amount", "no overall participant limit", "physical original or a digital copy"):
+            self.assertIn(expected, rules)
+        home = self.client.get("/").text
+        for amount in ("5,000", "3,500", "2,000", "7,000", "3,000"):
+            self.assertIn("INR " + amount, home)
+        self.assertIn('name="test-tshirt_name"', home)
+        self.assertNotIn('name="aadhaar"', home)
+
     def test_render_shared_write_limit_keeps_health_available(self):
         hostname = "track-limit-test.onrender.com"
         origin = f"https://{hostname}"
@@ -199,18 +209,22 @@ class CheckoutTests(unittest.TestCase):
             self.assertEqual(hosted.delete("/api/demo/registrations").status_code, 429)
             self.assertEqual(hosted.get("/api/health").status_code, 200)
 
-    def test_render_storage_cap_preserves_replay_and_clear(self):
+    def test_render_registrations_preserve_replay_and_clear_without_cap(self):
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.executemany("INSERT INTO demo_registrations (id, owner_hash, request_key, name, phone, category, category_label, shirt_size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       [(str(uuid4()), "capacity-fixture", str(uuid4()), "Capacity Runner", "+919000090000", "3k", "3K", "36", "2026-12-01") for _ in range(1000)])
+            connection.commit()
         hostname = "track-cap-test.onrender.com"
         origin = f"https://{hostname}"
         with patch.dict("os.environ", {"RENDER_EXTERNAL_HOSTNAME": hostname}):
             application = create_app(self.database)
-        with patch("demo.app.MAX_DEMO_REGISTRATIONS", 1), TestClient(application, base_url=origin, headers={"X-Demo-Request": "1", "Origin": origin}) as hosted:
+        with TestClient(application, base_url=origin, headers={"X-Demo-Request": "1", "Origin": origin}) as hosted:
             hosted.get("/api/demo/config")
             payload = self.payload()
             first = hosted.post("/api/demo/registrations", json=payload)
             self.assertEqual(first.status_code, 201)
             self.assertEqual(hosted.post("/api/demo/registrations", json=payload).json(), first.json())
-            self.assertEqual(hosted.post("/api/demo/registrations", json=self.payload()).status_code, 503)
+            self.assertEqual(hosted.post("/api/demo/registrations", json=self.payload()).status_code, 201)
             self.assertEqual(hosted.delete("/api/demo/registrations").status_code, 204)
             self.assertEqual(hosted.post("/api/demo/registrations", json=self.payload()).status_code, 201)
 

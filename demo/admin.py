@@ -26,7 +26,7 @@ from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationError
 from sqlalchemy import Column, Float, Integer, MetaData, String, Table, case, delete, func, insert, literal, or_, select, union_all, update
 
-from demo.razorpay_payments import ParticipantDetails, allocate_number, entries, jobs, numbers, refunds
+from demo.razorpay_payments import ACKNOWLEDGEMENTS, POLICY_VERSION, ParticipantDetails, allocate_number, entries, jobs, numbers, refunds, validate_eligibility
 from demo.database import padded_number, serialize_writes
 
 admin_metadata = MetaData()
@@ -195,8 +195,9 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
     def validate_participant(participant):
         if participant.category not in categories or participant.shirt_size not in config["registration"]["tshirt_sizes"]:
             raise HTTPException(422, "Choose a valid category and T-shirt size.")
+        validate_eligibility(participant, config)
 
-    csv_fields = ["name", "email", "phone", "category", "shirt_size", "area_name", "post", "taluk", "district", "pincode"]
+    csv_fields = ["name", "email", "phone", "category", "shirt_size", "area_name", "post", "taluk", "district", "pincode", "tshirt_name", "date_of_birth", "prize_division", *ACKNOWLEDGEMENTS]
 
     @application.get("/api/admin/cash-template.csv")
     def cash_template(session=Depends(require_admin)):
@@ -222,10 +223,16 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                 phone = (row.get("phone") or "").strip()
                 row["phone"] = "+91" + phone if len(phone) == 10 and phone.isascii() and phone.isdigit() else phone
                 try:
+                    for field in ACKNOWLEDGEMENTS:
+                        confirmation = (row.get(field) or "").strip().lower()
+                        if confirmation not in {"true", "false"}:
+                            raise ValueError()
+                        row[field] = confirmation == "true"
                     participant = CashParticipant.model_validate(row)
                     validate_participant(participant)
-                except (ValidationError, HTTPException):
-                    raise HTTPException(422, f"Invalid participant on CSV row {row_number}. Check required fields, email, phone, category, size and PIN code.") from None
+                except (ValidationError, HTTPException, ValueError) as error:
+                    detail = error.detail if isinstance(error, HTTPException) else "Check required fields, printing name, birth date, division, email, WhatsApp, size, PIN code and confirmations."
+                    raise HTTPException(422, f"Invalid participant on CSV row {row_number}. {detail}") from None
                 participants.append(participant.model_dump(mode="json"))
         except (UnicodeError, csv.Error):
             raise HTTPException(422, "Upload a valid UTF-8 CSV file.") from None
@@ -259,7 +266,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                     identifier = str(uuid4())
                     details = participant.model_dump(mode="json")
                     details["email"] = details["email"] or ""
-                    connection.execute(insert(entries).values(**details, id=identifier, owner_hash="admin-cash", request_key=str(uuid4()), amount_paise=categories[participant.category], currency="INR", status="PAID_CASH", payment_method="cash", group_name=payload.group_name, receipt_reference=payload.receipt_reference, cash_batch_id=batch_id, created_at=now))
+                    connection.execute(insert(entries).values(**details, id=identifier, owner_hash="admin-cash", request_key=str(uuid4()), amount_paise=categories[participant.category], currency="INR", status="PAID_CASH", payment_method="cash", group_name=payload.group_name, receipt_reference=payload.receipt_reference, cash_batch_id=batch_id, created_at=now, policy_version=POLICY_VERSION, policy_accepted_at=now))
                     allocate_number(connection, identifier)
                 connection.execute(insert(audit).values(action="cash_batch_created", record_id=batch_id, credential=session["credential"], fields="[]", created_at=now))
             else:
@@ -285,6 +292,9 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             details = payload.model_dump(mode="json", exclude={"revision"})
             details["email"] = details["email"] or ""
             changed = [field for field, value in details.items() if current[field] != value]
+            if current["policy_version"] != POLICY_VERSION or any(field in changed for field in ACKNOWLEDGEMENTS):
+                details.update(policy_version=POLICY_VERSION, policy_accepted_at=datetime.now(timezone.utc).isoformat())
+                changed.extend(["policy_version", "policy_accepted_at"])
             if changed:
                 connection.execute(update(entries).where(entries.c.id == str(identifier)).values(**details, revision=current["revision"] + 1))
                 connection.execute(update(jobs).where(jobs.c.registration_id == str(identifier)).values(pdf=None, email_html=None))
@@ -303,6 +313,8 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             jobs.c.pdf.is_not(None).label("pdf_ready"),
             entries.c.area_name, entries.c.post, entries.c.taluk, entries.c.district, entries.c.pincode,
             entries.c.group_name, entries.c.receipt_reference, entries.c.cash_batch_id, entries.c.revision,
+            entries.c.tshirt_name, entries.c.date_of_birth, entries.c.prize_division, entries.c.policy_version, entries.c.policy_accepted_at,
+            *(entries.c[field] for field in ACKNOWLEDGEMENTS),
         ).outerjoin(jobs, jobs.c.registration_id == entries.c.id).outerjoin(refund_totals, refund_totals.c.payment_id == entries.c.payment_id),
         select(
             demo_entries.c.id, literal("simulator").label("source"), demo_entries.c.name, literal("").label("email"), demo_entries.c.phone,
@@ -312,6 +324,8 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             literal(0).label("refunded_paise"), literal("not_applicable").label("email_status"), literal(False).label("pdf_ready"),
             literal("").label("area_name"), literal("").label("post"), literal("").label("taluk"), literal("").label("district"), literal("").label("pincode"),
             literal("").label("group_name"), literal("").label("receipt_reference"), literal(None).label("cash_batch_id"), literal(0).label("revision"),
+            *(literal("").label(field) for field in ("tshirt_name", "date_of_birth", "prize_division", "policy_version", "policy_accepted_at")),
+            *(literal(False).label(field) for field in ACKNOWLEDGEMENTS),
         ).join(demo_payments, demo_payments.c.registration_id == demo_entries.c.id),
     ).subquery()
     records = select(combined, case((numbers.c.id.is_not(None), literal("AK26") + padded_number(numbers.c.id, 4)), else_=None).label("registration_number")).outerjoin(numbers, numbers.c.registration_id == combined.c.id).subquery()
@@ -333,7 +347,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         if shirt_size:
             statement = statement.where(records.c.shirt_size == shirt_size)
         if query.strip():
-            statement = statement.where(or_(*(records.c[field].contains(query.strip(), autoescape=True) for field in ("id", "name", "email", "phone", "order_id", "payment_id", "bib", "registration_number", "group_name", "receipt_reference", "area_name", "post", "taluk", "district", "pincode"))))
+            statement = statement.where(or_(*(records.c[field].contains(query.strip(), autoescape=True) for field in ("id", "name", "tshirt_name", "email", "phone", "order_id", "payment_id", "bib", "registration_number", "group_name", "receipt_reference", "area_name", "post", "taluk", "district", "pincode"))))
         return statement
 
     @application.get("/api/admin/registrations")
@@ -352,7 +366,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             raise HTTPException(413, "Too many registrations. Narrow the filters before exporting.")
         columns = [
             ("id", "Registration ID"), ("source", "Source"), ("name", "Runner name"),
-            ("email", "Email"), ("phone", "Phone"), ("category", "Category"), ("shirt_size", "T-shirt size"),
+            ("email", "Email"), ("phone", "WhatsApp number"), ("category", "Category"), ("shirt_size", "T-shirt size"),
             ("amount_paise", "Amount (INR)"), ("currency", "Currency"), ("status", "Payment status"),
             ("bib", "Bib"), ("created_at", "Registered at (UTC)"), ("order_id", "Razorpay order"),
             ("payment_id", "Razorpay payment"), ("refunded_paise", "Refunded (INR)"),
@@ -360,6 +374,10 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             ("registration_number", "Registration number"), ("area_name", "Area name"), ("post", "Post"),
             ("taluk", "Taluk"), ("district", "District"), ("pincode", "PIN code"),
             ("group_name", "School / group"), ("receipt_reference", "Cash receipt reference"),
+            ("tshirt_name", "T-shirt printing name"), ("date_of_birth", "Date of birth"), ("prize_division", "Prize division"),
+            ("policy_version", "Rules version"), ("policy_accepted_at", "Acknowledged at (UTC)"),
+            ("rules_acknowledged", "Rules acknowledged"), ("no_refund_acknowledged", "No refund policy acknowledged"),
+            ("instagram_confirmed", "Instagram follow self-confirmed"), ("whatsapp_confirmed", "Active WhatsApp self-confirmed"), ("guardian_consent", "Guardian consent"),
         ]
         workbook = Workbook(write_only=True)
         sheet = workbook.create_sheet("Registrations")

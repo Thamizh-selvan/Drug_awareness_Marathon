@@ -16,6 +16,36 @@ from demo.app import create_app
 from demo.razorpay_payments import bibs, entries
 
 ADDRESS = {"area_name": "Kalpaganur", "post": "Kalpaganur", "taluk": "Attur", "district": "Salem", "pincode": "636109"}
+PARTICIPANT_RULES = {"tshirt_name": "  Runner  Name  ", "date_of_birth": "2000-01-01", "prize_division": "girls", "rules_acknowledged": True, "no_refund_acknowledged": True, "instagram_confirmed": True, "whatsapp_confirmed": True, "guardian_consent": False}
+
+
+def test_participant_rules_preserve_printing_name_and_require_acknowledgements():
+    from pydantic import ValidationError
+    from demo.admin import CashParticipant
+    from demo.razorpay_payments import ParticipantDetails, validate_eligibility
+    from fastapi import HTTPException
+
+    payload = {"name": "Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, **PARTICIPANT_RULES, "category": "3k", "shirt_size": "36"}
+    assert ParticipantDetails(**payload).tshirt_name == "  Runner  Name  "
+    assert CashParticipant(**payload).tshirt_name == "  Runner  Name  "
+    assert ParticipantDetails(**{**payload, "tshirt_name": "தமிழ்"}).tshirt_name == "தமிழ்"
+    for field in ("rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed"):
+        for value in (False, "true", 1, None):
+            with pytest.raises(ValidationError):
+                ParticipantDetails(**{**payload, field: value})
+    for value in ("   ", "Name\nOther", "Name\x00", "x" * 121):
+        with pytest.raises(ValidationError):
+            ParticipantDetails(**{**payload, "tshirt_name": value})
+    with pytest.raises(ValidationError):
+        ParticipantDetails(**{**payload, "date_of_birth": "2010-02-30"})
+    config = {"event": {"date": "2026-12-27"}, "categories": [{"id": "3k", "label": "3K", "min_age": 13}, {"id": "7k", "label": "7K", "min_age": 16}]}
+    for category, boundary in (("3k", "2013-12-27"), ("7k", "2010-12-27")):
+        eligible = {**payload, "category": category, "date_of_birth": boundary, "guardian_consent": True}
+        validate_eligibility(ParticipantDetails(**eligible), config)
+        with pytest.raises(HTTPException):
+            validate_eligibility(ParticipantDetails(**{**eligible, "date_of_birth": boundary[:-2] + "28"}), config)
+        with pytest.raises(HTTPException):
+            validate_eligibility(ParticipantDetails(**{**eligible, "guardian_consent": False}), config)
 
 
 @pytest.fixture
@@ -35,7 +65,7 @@ def payment_site(tmp_path):
 
 
 def register(client):
-    payload = {"name": "Demo Test Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, "category": "3k", "shirt_size": "36", "request_key": str(uuid4()), "test_only": True}
+    payload = {"name": "Demo Test Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, **PARTICIPANT_RULES, "category": "3k", "shirt_size": "36", "request_key": str(uuid4()), "test_only": True}
     response = client.post("/api/registrations", json=payload)
     assert response.status_code == 201, response.text
     return response.json(), payload
@@ -77,6 +107,8 @@ def test_address_is_required_stored_and_bound_to_request(payment_site):
     with engine.connect() as connection:
         stored = connection.execute(select(entries).where(entries.c.id == order["id"])).mappings().one()
         assert {field: stored[field] for field in ADDRESS} == ADDRESS
+        assert {field: stored[field] for field in PARTICIPANT_RULES} == PARTICIPANT_RULES
+        assert stored["policy_version"] == "2026-12-02" and stored["policy_accepted_at"]
     engine.dispose()
     for field in ADDRESS:
         missing = {key: value for key, value in payload.items() if key != field}
@@ -88,6 +120,11 @@ def test_address_is_required_stored_and_bound_to_request(payment_site):
     assert client.post("/api/registrations", json={**payload, "area_name": "   "}).status_code == 422
     assert gateway.order.create.call_count == 1
     assert "area_name" not in order
+    assert "date_of_birth" not in order
+    assert client.post("/api/registrations", json={**payload, "tshirt_name": payload["tshirt_name"].strip()}).status_code == 409
+    for field in ("rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed"):
+        assert client.post("/api/registrations", json={**payload, field: False}).status_code == 422
+    assert client.post("/api/registrations", json={**payload, "date_of_birth": "2013-12-28", "guardian_consent": True}).status_code == 422
 
 
 def test_registration_numbers_are_unique_before_payment(payment_site):
@@ -99,6 +136,16 @@ def test_registration_numbers_are_unique_before_payment(payment_site):
     assert second["registration_number"] == "AK260002"
     assert first["status"] == second["status"] == "PENDING"
     assert first["bib"] is None
+
+
+def test_online_registration_has_no_thousand_entry_limit(payment_site):
+    client, gateway, _, _, database = payment_site
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        connection.execute(entries.insert(), [{"id": str(uuid4()), "owner_hash": "capacity-fixture", "request_key": str(uuid4()), "name": "Capacity Runner", "email": "runner@example.com", "phone": "+919000090000", "category": "3k", "shirt_size": "36", "amount_paise": 25000, "currency": "INR", "status": "PENDING", "created_at": "2026-12-01"} for _ in range(1000)])
+    engine.dispose()
+    order, _ = register(client)
+    assert order["status"] == "PENDING" and gateway.order.create.call_count == 1
 
 
 def test_raw_signature_and_amount_are_required(payment_site):
@@ -117,7 +164,7 @@ def test_raw_signature_and_amount_are_required(payment_site):
 def test_category_prices_are_server_owned(payment_site):
     client, gateway, secret, _, _ = payment_site
     gateway.order.create.return_value["amount"] = 30000
-    payload = {"name": "Price Test Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, "category": "7k", "shirt_size": "50", "request_key": str(uuid4()), "test_only": True}
+    payload = {"name": "Price Test Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, **PARTICIPANT_RULES, "category": "7k", "shirt_size": "50", "request_key": str(uuid4()), "test_only": True}
     config = client.get("/api/payments/config").json()
     assert config["amounts_paise"] == {"3k": 25000, "7k": 30000}
     assert client.post("/api/registrations", json={**payload, "amount_paise": 25000}).status_code == 422
@@ -221,7 +268,7 @@ def test_partial_refunds_do_not_double_count(payment_site):
 def test_missing_order_cannot_confirm_unfinished_order(payment_site):
     client, gateway, secret, _, _ = payment_site
     gateway.order.create.side_effect = TimeoutError()
-    payload = {"name": "Demo Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, "category": "3k", "shirt_size": "28", "request_key": str(uuid4()), "test_only": True}
+    payload = {"name": "Demo Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, **PARTICIPANT_RULES, "category": "3k", "shirt_size": "28", "request_key": str(uuid4()), "test_only": True}
     assert client.post("/api/registrations", json=payload).status_code == 502
     event = {"event": "payment.captured", "payload": {"payment": {"entity": {"id": "pay_without_order", "order_id": None, "amount": 25000, "currency": "INR", "status": "captured"}}}}
     assert deliver(client, secret, event).json()["outcome"] == "unmatched_order_or_amount"

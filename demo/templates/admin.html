@@ -1,12 +1,24 @@
 <!doctype html>
 {% macro participant_fields(prefix) %}
   <label>Player name<input name="name" minlength="2" maxlength="120" required autocomplete="off"></label>
+  <label>T-shirt printing name<input name="tshirt_name" maxlength="120" required autocomplete="off" spellcheck="false"></label>
+  <label>Date of birth<input name="date_of_birth" type="date" required autocomplete="off"></label>
+  <label>Prize division<select name="prize_division" required><option value="">Choose division</option><option value="boys">Boys</option><option value="girls">Girls</option></select></label>
   <label>Email<input name="email" type="email" maxlength="254" autocomplete="off"></label>
-  <label>Mobile number<input name="phone" type="tel" pattern="(\+91)?[6-9][0-9]{9}" maxlength="13" required autocomplete="off" title="10-digit Indian mobile number, optionally prefixed with +91"></label>
-  <label>Category<select name="category" required>{% for category in categories %}<option value="{{ category.id }}" data-amount="{{ category.fee_inr * 100 }}">{{ category.id|upper }} - INR {{ category.fee_inr }}</option>{% endfor %}</select></label>
+  <label>Active WhatsApp number<input name="phone" type="tel" pattern="(\+91)?[6-9][0-9]{9}" maxlength="13" required autocomplete="off" title="10-digit Indian WhatsApp number, optionally prefixed with +91"></label>
+  <label>Category<select name="category" required>{% for category in categories %}<option value="{{ category.id }}" data-amount="{{ category.fee_inr * 100 }}" data-min-age="{{ category.min_age }}">{{ category.id|upper }} - INR {{ category.fee_inr }} - {{ category.min_age }}+</option>{% endfor %}</select></label>
   <label>T-shirt size<select name="shirt_size" required><option value="">Select size</option>{% for size in sizes %}<option>{{ size }}</option>{% endfor %}</select></label>
   {% for name, label in [('area_name', 'Area name'), ('post', 'Post'), ('taluk', 'Taluk'), ('district', 'District')] %}<label>{{ label }}<input name="{{ name }}" minlength="2" maxlength="120" required autocomplete="off"></label>{% endfor %}
   <label>PIN code<input name="pincode" inputmode="numeric" pattern="[1-9][0-9]{5}" minlength="6" maxlength="6" required autocomplete="off"></label>
+  <div class="participant-confirmations">
+    <p><a href="/terms" target="_blank" rel="noopener">Rules &amp; Regulations</a> / <a href="/refund" target="_blank" rel="noopener">No-refund policy</a></p>
+    <p>Printing name: <output class="printing-name"></output></p>
+    <label class="cash-consent"><input name="rules_acknowledged" type="checkbox" required><span>The participant accepted the rules, age eligibility and private Aadhaar prize verification, and confirmed the printing name.</span></label>
+    <label class="cash-consent"><input name="no_refund_acknowledged" type="checkbox" required><span>The participant accepted non-refundable fees, including cancellation/postponement, subject to mandatory legal rights and duplicate/erroneous collection corrections.</span></label>
+    <label class="cash-consent"><input name="whatsapp_confirmed" type="checkbox" required><span>The participant confirmed an active WhatsApp number for event updates.</span></label>
+    <label class="cash-consent"><input name="instagram_confirmed" type="checkbox" required><span>The participant confirmed following <a href="{{ organiser.instagram_url }}" target="_blank" rel="noopener noreferrer">{{ organiser.instagram_label }}</a>. Self-confirmed only.</span></label>
+    <label class="cash-consent"><input name="guardian_consent" type="checkbox"><span>Parent/guardian consent obtained for a participant under 18 on race day.</span></label>
+  </div>
 {% endmacro %}
 <html lang="en">
 <head>
@@ -18,7 +30,7 @@
   <link rel="stylesheet" href="/admin.css">
   <script src="/admin.js" defer></script>
 </head>
-<body>
+<body data-event-date="{{ event.date }}">
   <header class="admin-header">
     <a class="brand" href="/"><img src="{{ organiser.logo }}" alt="{{ organiser.logo_alt_en }}" width="48" height="48"><span>{{ event.name_en }}<small>Administration</small></span></a>
     <button id="logout" class="icon-button" type="button" title="Sign out" aria-label="Sign out" hidden><img src="/admin-logout.svg" width="20" height="20" alt=""></button>
@@ -61,7 +73,7 @@
         <div class="participant-fields"><label>School / group<input name="group_name" minlength="2" maxlength="120" required autocomplete="off"></label><label>Cash receipt reference<input name="receipt_reference" minlength="2" maxlength="120" required autocomplete="off"></label></div>
         <fieldset class="mode-select"><legend>Entry</legend><label><input type="radio" name="entry_mode" value="single" checked>Single player</label><label><input type="radio" name="entry_mode" value="csv">School list (CSV)</label></fieldset>
         <fieldset id="cash-manual" class="participant-fields">{{ participant_fields('cash') }}</fieldset>
-        <div id="cash-import" hidden><div class="actions"><label>CSV file<input id="cash-file" type="file" accept=".csv,text/csv"></label><button id="cash-template" type="button" class="secondary"><img src="/admin-download.svg" width="18" height="18" alt="">CSV template</button></div><div class="table-region"><table class="cash-preview"><thead><tr><th>Player</th><th>Category / shirt</th><th>Contact</th><th>Address</th></tr></thead><tbody id="cash-preview"></tbody></table></div></div>
+        <div id="cash-import" hidden><div class="actions"><label>CSV file<input id="cash-file" type="file" accept=".csv,text/csv"></label><button id="cash-template" type="button" class="secondary"><img src="/admin-download.svg" width="18" height="18" alt="">CSV template</button></div><div class="table-region"><table class="cash-preview"><thead><tr><th>Player</th><th>Printing name</th><th>Birth date / division</th><th>Category / shirt</th><th>Contact</th><th>Address</th><th>Confirmations</th></tr></thead><tbody id="cash-preview"></tbody></table></div></div>
         <p id="cash-total"></p><label class="cash-consent"><input type="checkbox" name="cash_received" required>Cash received in full</label>
       </fieldset>
       <button id="cash-save" type="submit" class="primary">Record paid cash</button>

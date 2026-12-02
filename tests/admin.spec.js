@@ -71,7 +71,7 @@ test('admin records single and school cash entries and edits player details', as
   let signedIn = true;
   const records = [];
   const requests = [];
-  const player = { name: 'Cash Runner', email: null, phone: '+919000090000', category: '3k', shirt_size: '28', area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' };
+  const player = { name: 'Cash Runner', email: null, phone: '+919000090000', category: '3k', shirt_size: '28', area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109', tshirt_name: '  Cash PRINT  ', date_of_birth: '2000-01-01', prize_division: 'boys', rules_acknowledged: true, no_refund_acknowledged: true, instagram_confirmed: true, whatsapp_confirmed: true, guardian_consent: false };
   const school = Array.from({ length: 50 }, (_, index) => ({ ...player, name: `School Player ${index + 1}` }));
   await page.route('**/api/admin/**', route => {
     const request = route.request(); const path = new URL(request.url()).pathname;
@@ -102,7 +102,8 @@ test('admin records single and school cash entries and edits player details', as
   for (const [field, value] of Object.entries(player)) {
     if (value === null) continue;
     const input = page.locator(`#cash-form [name="${field}"]`);
-    if (['category', 'shirt_size'].includes(field)) await input.selectOption(value);
+    if (['category', 'shirt_size', 'prize_division'].includes(field)) await input.selectOption(value);
+    else if (typeof value === 'boolean') await input.setChecked(value);
     else await input.fill(value);
   }
   await page.locator('#cash-save').click();
@@ -122,9 +123,11 @@ test('admin records single and school cash entries and edits player details', as
   await page.locator('#close-cash').click();
   await expect(page.locator('#registration-rows')).toContainText('PAID BY CASH');
   await page.getByRole('button', { name: 'Details for Cash Runner', exact: true }).click();
+  expect(await page.locator('#detail-values .printing-name').textContent()).toBe(player.tshirt_name);
   await page.locator('#edit-participant').click();
   await expect(page.locator('#edit-form [name="category"]')).toBeDisabled();
   await page.locator('#edit-form [name="name"]').fill('Corrected Cash Runner');
+  await expect(page.locator('#edit-form [name="tshirt_name"]')).toHaveValue(player.tshirt_name);
   await page.locator('#edit-form button[type="submit"]').click();
   await expect(page.locator('#registration-rows')).toContainText('Corrected Cash Runner');
   await expect(page.locator('#registration-rows')).toContainText('AK260001');
@@ -134,6 +137,7 @@ test('admin records single and school cash entries and edits player details', as
   await page.locator('#cash-form [value="csv"]').check();
   await page.locator('#cash-file').setInputFiles({ name: 'school.csv', mimeType: 'text/csv', buffer: Buffer.from('name,email,phone,category,shirt_size,area_name,post,taluk,district,pincode\n') });
   await expect(page.locator('#cash-preview tr')).toHaveCount(50);
+  expect(await page.locator('#cash-preview .printing-name').first().textContent()).toBe(player.tshirt_name);
   await expect(page.locator('#cash-total')).toContainText('50 players');
   await expect(page.locator('#cash-total')).toContainText('12,500.00');
   await page.locator('#cash-form [name="cash_received"]').check();

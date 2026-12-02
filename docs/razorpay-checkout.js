@@ -17,6 +17,25 @@
   let ready = false;
   let statusRequest = 0;
   let paymentConfig;
+  const confirmations = ['rules_acknowledged', 'no_refund_acknowledged', 'instagram_confirmed', 'whatsapp_confirmed'];
+  function requiresGuardian() {
+    const birthday = form.elements.namedItem('test-date_of_birth').value;
+    const eventDate = form.dataset.eventDate;
+    return Boolean(birthday && birthday > `${Number(eventDate.slice(0, 4)) - 18}${eventDate.slice(4)}`);
+  }
+  function updateParticipantRules() {
+    const birthday = form.elements.namedItem('test-date_of_birth');
+    const category = form.elements.namedItem('test-category').selectedOptions[0];
+    const eventDate = form.dataset.eventDate;
+    birthday.max = `${Number(eventDate.slice(0, 4)) - Number(category.dataset.minAge)}${eventDate.slice(4)}`;
+    document.getElementById('registration-guardian-declaration').hidden = !requiresGuardian();
+    const printingName = form.elements.namedItem('test-tshirt_name');
+    printingName.setCustomValidity(!printingName.value.trim() || /\p{C}/u.test(printingName.value) ? 'Enter a single-line printing name without control characters.' : '');
+    document.getElementById('printing-name-preview').textContent = printingName.value;
+  }
+  form.addEventListener('input', updateParticipantRules);
+  form.addEventListener('change', updateParticipantRules);
+  updateParticipantRules();
   function updateAmount() {
     if (!paymentConfig) return;
     const category = form.elements.namedItem('test-category').value;
@@ -74,6 +93,11 @@
       const order = await api('/api/registrations', { method: 'POST', body: JSON.stringify({
         name: form.elements.namedItem('test-name').value.trim(), email: form.elements.namedItem('test-email').value.trim(),
         phone: '+91' + form.elements.namedItem('test-phone').value.trim(),
+        tshirt_name: form.elements.namedItem('test-tshirt_name').value,
+        date_of_birth: form.elements.namedItem('test-date_of_birth').value,
+        prize_division: form.elements.namedItem('test-prize_division').value,
+        ...Object.fromEntries(confirmations.map(field => [field, form.elements.namedItem('test-consent').checked])),
+        guardian_consent: requiresGuardian() && form.elements.namedItem('test-consent').checked,
         ...Object.fromEntries(['area_name', 'post', 'taluk', 'district', 'pincode'].map(field => [field, form.elements.namedItem(`test-${field}`).value.trim()])),
         category: form.elements.namedItem('test-category').value, shirt_size: form.elements.namedItem('test-shirt').value,
         request_key: requestKey, test_only: form.elements.namedItem('test-consent').checked
@@ -96,6 +120,7 @@
     statusRequest++;
     localStorage.removeItem('test-registration-id'); localStorage.removeItem('test-request-key');
     confirmation.hidden = true; refresh.hidden = true; form.reset();
+    updateParticipantRules();
     showNumber(null);
     updateAmount();
     status.textContent = 'New test. Previous entries remain saved for this browser session.';

@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, insert, select, update
 from demo.admin import PASSWORD_HASHER, attempts, audit, sessions
 from demo.app import create_app
 from demo.razorpay_payments import entries, refunds
+from demo.test_razorpay import PARTICIPANT_RULES
 
 
 @pytest.fixture
@@ -202,7 +203,7 @@ def test_setup_creates_only_strong_hash_and_refuses_accidental_rotation(tmp_path
 
 def cash_payload(count=1):
     return {"request_key": str(uuid4()), "group_name": "School batch", "receipt_reference": "CASH-" + str(uuid4()), "cash_received": True,
-            "participants": [{"name": f"School Runner {index + 1}", "phone": "+919000090000", "category": "3k" if index % 2 == 0 else "7k", "shirt_size": "36", "area_name": "Kalpaganur", "post": "Kalpaganur", "taluk": "Attur", "district": "Salem", "pincode": "636109"} for index in range(count)]}
+            "participants": [{"name": f"School Runner {index + 1}", "phone": "+919000090000", "category": "3k" if index % 2 == 0 else "7k", "shirt_size": "36", "area_name": "Kalpaganur", "post": "Kalpaganur", "taluk": "Attur", "district": "Salem", "pincode": "636109", **PARTICIPANT_RULES} for index in range(count)]}
 
 
 def test_cash_batch_is_protected_atomic_and_idempotent(admin_site):
@@ -236,6 +237,8 @@ def test_cash_batch_is_protected_atomic_and_idempotent(admin_site):
     assert len(rows) == 51
     assert "Registration number" in rows[0] and "Cash receipt reference" in rows[0]
     assert rows[1][rows[0].index("PIN code")] == "636109"
+    assert rows[1][rows[0].index("T-shirt printing name")] == PARTICIPANT_RULES["tshirt_name"]
+    assert rows[1][rows[0].index("Rules version")] == "2026-12-02"
     workbook.close()
 
 
@@ -245,6 +248,7 @@ def test_admin_edits_preserve_numbers_and_payments(admin_site):
     client.headers["X-Admin-CSRF"] = session["csrf"]
     payload = cash_payload()
     saved = client.post("/api/admin/cash-registrations", json=payload).json()["participants"][0]
+    accepted_at = client.get("/api/admin/registrations").json()["items"][0]["policy_accepted_at"]
     endpoint = f"/api/admin/registrations/{saved['id']}"
     changes = {**payload["participants"][0], "name": "Corrected Runner", "revision": 1}
     assert client.patch(endpoint, json=changes, headers={"X-Admin-CSRF": "wrong"}).status_code == 403
@@ -255,12 +259,33 @@ def test_admin_edits_preserve_numbers_and_payments(admin_site):
     row = client.get("/api/admin/registrations").json()["items"][0]
     assert row["name"] == changes["name"] and row["registration_number"] == "AK260001"
     assert row["status"] == "PAID_CASH" and row["amount_paise"] == 25000 and row["order_id"] is None
+    assert row["policy_accepted_at"] == accepted_at
     engine = create_engine(f"sqlite:///{database}")
     with engine.connect() as connection:
         actions = connection.execute(select(audit)).mappings().all()
         assert [action["action"] for action in actions] == ["cash_batch_created", "participant_updated"]
         assert actions[1]["fields"] == '["name"]'
     engine.dispose()
+
+
+def test_cash_rules_are_required_and_printing_name_export_is_literal(admin_site):
+    client, password, _ = admin_site
+    client.headers["X-Admin-CSRF"] = client.post("/api/admin/login", json={"password": password}).json()["csrf"]
+    payload = cash_payload()
+    for field in ("rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed"):
+        invalid = {**payload, "participants": [{**payload["participants"][0], field: False}]}
+        assert client.post("/api/admin/cash-registrations", json=invalid).status_code == 422
+    invalid = {**payload, "participants": [{**payload["participants"][0], "date_of_birth": "2013-12-28", "guardian_consent": True}]}
+    assert client.post("/api/admin/cash-registrations", json=invalid).status_code == 422
+    payload["participants"][0]["tshirt_name"] = '=HYPERLINK("https://example.com")'
+    assert client.post("/api/admin/cash-registrations", json=payload).status_code == 201
+    exported = client.post("/api/admin/export?source=cash")
+    workbook = load_workbook(BytesIO(exported.content))
+    rows = list(workbook.active.rows)
+    heading = [cell.value for cell in rows[0]]
+    printing_name = rows[1][heading.index("T-shirt printing name")]
+    assert printing_name.data_type == "s" and printing_name.value == payload["participants"][0]["tshirt_name"]
+    workbook.close()
 
 
 def test_cash_concurrent_batches_and_restart_keep_numbers(admin_site):
@@ -283,16 +308,19 @@ def test_cash_csv_preview_is_validated_and_does_not_save(admin_site):
     assert client.get("/api/admin/cash-template.csv").status_code == 401
     session = client.post("/api/admin/login", json={"password": password}).json()
     header = client.get("/api/admin/cash-template.csv").text
-    body = header + '"Runner, School",,9000090000,3k,28,Kalpaganur,Kalpaganur,Attur,Salem,636109\r\n'
+    body = header + '"Runner, School",,9000090000,3k,28,Kalpaganur,Kalpaganur,Attur,Salem,636109,  Print Name  ,2000-01-01,boys,true,true,true,true,false\r\n'
     assert client.post("/api/admin/cash-preview", content=body).status_code == 403
     client.headers["X-Admin-CSRF"] = session["csrf"]
     response = client.post("/api/admin/cash-preview", content=body)
     assert response.status_code == 200
     assert response.json()["participants"][0]["name"] == "Runner, School"
     assert response.json()["participants"][0]["phone"] == "+919000090000"
+    assert response.json()["participants"][0]["tshirt_name"] == "  Print Name  "
     assert response.json()["total_paise"] == 25000
     assert client.get("/api/admin/registrations").json()["total"] == 0
     assert client.post("/api/admin/cash-preview", content=body.replace("636109", "123")).status_code == 422
+    assert client.post("/api/admin/cash-preview", content=header + "Incomplete Runner\r\n").status_code == 422
+    assert client.post("/api/admin/cash-preview", content=body.replace(",true,", ",false,", 1)).status_code == 422
     assert client.post("/api/admin/cash-preview", content="name,name\nA,B").status_code == 422
     assert client.post("/api/admin/cash-preview", content=header).status_code == 422
     assert client.post("/api/admin/cash-preview", content=b"x" * 262145).status_code == 413
@@ -304,7 +332,7 @@ def test_legacy_records_gain_address_and_stable_numbers(admin_site):
     engine = create_engine(f"sqlite:///{database}")
     with engine.begin() as connection:
         identifier = connection.scalar(select(entries.c.id))
-        for field in ("area_name", "post", "taluk", "district", "pincode", "payment_method", "group_name", "receipt_reference", "cash_batch_id", "revision"):
+        for field in ("area_name", "post", "taluk", "district", "pincode", "payment_method", "group_name", "receipt_reference", "cash_batch_id", "revision", "tshirt_name", "date_of_birth", "prize_division", "policy_version", "policy_accepted_at", "rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed", "guardian_consent"):
             connection.exec_driver_sql(f"ALTER TABLE test_registrations DROP COLUMN {field}")
     engine.dispose()
     for _ in range(2):
@@ -313,4 +341,6 @@ def test_legacy_records_gain_address_and_stable_numbers(admin_site):
             row = restarted.get("/api/admin/registrations?source=razorpay").json()["items"][0]
             assert row["id"] == identifier and row["registration_number"] == "AK260001"
             assert row["area_name"] == row["pincode"] == ""
+            assert row["tshirt_name"] == row["policy_version"] == row["policy_accepted_at"] == ""
+            assert row["rules_acknowledged"] is False and row["instagram_confirmed"] is False
             assert row["status"] == "PARTIALLY_REFUNDED" and row["amount_paise"] == 30000

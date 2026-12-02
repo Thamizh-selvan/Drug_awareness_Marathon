@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from dotenv import load_dotenv
-from demo.razorpay_payments import install_payments, payment_metadata
+from demo.razorpay_payments import ACKNOWLEDGEMENTS, install_payments, payment_metadata
 from demo.admin import admin_metadata, install_admin
 from demo.database import database_engine, serialize_writes
 from fastapi.responses import FileResponse, JSONResponse
@@ -28,7 +28,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 ROOT = Path(__file__).resolve().parents[1]
 COOKIE = "track_demo_session"
-MAX_DEMO_REGISTRATIONS = 1000
 metadata = MetaData()
 registrations = Table(
     "demo_registrations", metadata,
@@ -97,9 +96,12 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
                 if "phone" not in {column["name"] for column in inspect(connection).get_columns(table_name)}:
                     connection.exec_driver_sql(f"ALTER TABLE {table_name} ADD COLUMN phone VARCHAR NOT NULL DEFAULT ''")
             existing_columns = {column["name"] for column in inspect(connection).get_columns("test_registrations")}
-            for column_name in ("area_name", "post", "taluk", "district", "pincode", "group_name", "receipt_reference"):
+            for column_name in ("area_name", "post", "taluk", "district", "pincode", "group_name", "receipt_reference", "tshirt_name", "date_of_birth", "prize_division", "policy_version", "policy_accepted_at"):
                 if column_name not in existing_columns:
                     connection.exec_driver_sql(f"ALTER TABLE test_registrations ADD COLUMN {column_name} VARCHAR NOT NULL DEFAULT ''")
+            for column_name in ACKNOWLEDGEMENTS:
+                if column_name not in existing_columns:
+                    connection.exec_driver_sql(f"ALTER TABLE test_registrations ADD COLUMN {column_name} BOOLEAN NOT NULL DEFAULT FALSE")
             for column_name, definition in (("payment_method", "VARCHAR NOT NULL DEFAULT 'razorpay'"), ("cash_batch_id", "VARCHAR"), ("revision", "INTEGER NOT NULL DEFAULT 1")):
                 if column_name not in existing_columns:
                     connection.exec_driver_sql(f"ALTER TABLE test_registrations ADD COLUMN {column_name} {definition}")
@@ -170,7 +172,7 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
     def get_demo_config(request: Request, response: Response):
         if not request.cookies.get(COOKIE):
             response.set_cookie(COOKIE, token_urlsafe(32), httponly=True, secure=bool(public_origin), samesite="strict", max_age=86400)
-        return {"demo_only": True, "ephemeral_storage": bool(public_origin), **config["demo"], "amounts_paise": {category: details["fee_inr"] * 100 for category, details in categories.items()}}
+        return {"demo_only": True, "ephemeral_storage": bool(public_origin) and engine.dialect.name == "sqlite", **config["demo"], "amounts_paise": {category: details["fee_inr"] * 100 for category, details in categories.items()}}
 
     @application.get("/api/health")
     def health():
@@ -202,8 +204,6 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
                 if any(previous[key] != getattr(payload, key) for key in ("name", "phone", "category", "shirt_size")):
                     raise HTTPException(409, "This demo request was already saved with different details.")
                 return public_order(previous)
-            if public_origin and connection.scalar(select(func.count()).select_from(registrations)) >= MAX_DEMO_REGISTRATIONS:
-                raise HTTPException(503, "Demo storage is full. Clear your demo entries before trying again.")
             identifier = str(uuid4())
             now = datetime.now(timezone.utc).isoformat()
             connection.execute(insert(registrations).values(

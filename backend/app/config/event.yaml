@@ -9,9 +9,9 @@ event:
   timezone: "Asia/Kolkata"
   venue: "Govt. Higher Secondary School Ground, Kalpaganur, Attur Tk, Salem Dt 636109"
   venue_geo: { lat: 11.640968, lng: 78.542275 } # VERIFY: assumed school ground
-  instagram: "adhithakarikaln_aura" # VERIFY: poster spells adhithakarikalan_aura
+  instagram: "adhithakarikaln_aura"
   total_prize_inr: 100000
-  prize_breakdown: TBD
+  prize_breakdown: "Separate Boys and Girls prizes: 3K INR 5000 / 3500 / 2000; 7K INR 7000 / 5000 / 3000. Positions 4-10: Special Prize. Positions 11-20: Gift."
   organiser_legal_name: "Attur Aditha Karikalan Sports Association" # VERIFY: Razorpay KYC entity
   contact: { phone: TBD, email: TBD, address: TBD }
 categories:
@@ -19,19 +19,21 @@ categories:
     label: "3K"
     distance_km: 3.4
     fee_inr: 250
-    slot_cap: TBD
-    min_age: TBD
+    slot_cap: null
+    min_age: 13
+    cash_prizes_inr: [5000, 3500, 2000]
   - id: "7k"
     label: "7K"
     distance_km: 7.33
     fee_inr: 300
-    slot_cap: TBD
-    min_age: TBD
+    slot_cap: null
+    min_age: 16
+    cash_prizes_inr: [7000, 5000, 3000]
 registration:
   opens_at: TBD
   closes_at: TBD
   tshirt_sizes: ['28', '30', '32', '34', '36', '38', '40', '42', '44', '46', '48', '50']
-  refund_window_days: TBD
+  refund_window_days: 0
 demo:
   amount_paise: 25000
   currency: INR
@@ -47,7 +49,7 @@ organiser:
   logo_alt_en: "Attur Aditha Karikalan Sports Association logo"
   logo_alt_ta: "ஆத்தூர் ஆதித்த கரிகாலன் விளையாட்டுச் சங்கத்தின் சின்னம்" # VERIFY: Tamil wording
   instagram_label: "A🔥K AURA"
-  instagram_url: "https://www.instagram.com/adhithakarikaln_aura/" # VERIFY: poster spells adhithakarikalan_aura
+  instagram_url: "https://www.instagram.com/adhithakarikaln_aura/"
 contacts:
   - name_en: Annamalai
     name_ta: "அண்ணாமலை"
