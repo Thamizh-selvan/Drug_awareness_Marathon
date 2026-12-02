@@ -4,6 +4,11 @@
   const submit = document.getElementById('test-pay');
   const confirmation = document.getElementById('test-confirmation');
   const refresh = document.getElementById('test-refresh');
+  const registrationNumber = document.getElementById('test-registration-number');
+  function showNumber(number) {
+    registrationNumber.textContent = number ? `Registration number: ${number}` : '';
+    registrationNumber.hidden = !number;
+  }
   let registrationId = localStorage.getItem('test-registration-id');
   let requestKey = localStorage.getItem('test-request-key') || crypto.randomUUID();
   let timer;
@@ -43,6 +48,7 @@
     try {
       const result = await api(`/api/registrations/${identifier}`);
       if (current !== statusRequest || identifier !== registrationId) return;
+      showNumber(result.registration_number);
       confirmation.hidden = result.status !== 'CONFIRMED';
       status.textContent = `${result.status.replaceAll('_', ' ')} / TEST MODE`;
       refresh.hidden = false;
@@ -68,10 +74,12 @@
       const order = await api('/api/registrations', { method: 'POST', body: JSON.stringify({
         name: form.elements.namedItem('test-name').value.trim(), email: form.elements.namedItem('test-email').value.trim(),
         phone: '+91' + form.elements.namedItem('test-phone').value.trim(),
+        ...Object.fromEntries(['area_name', 'post', 'taluk', 'district', 'pincode'].map(field => [field, form.elements.namedItem(`test-${field}`).value.trim()])),
         category: form.elements.namedItem('test-category').value, shirt_size: form.elements.namedItem('test-shirt').value,
         request_key: requestKey, test_only: form.elements.namedItem('test-consent').checked
       }) });
       registrationId = order.id; localStorage.setItem('test-registration-id', registrationId);
+      showNumber(order.registration_number);
       if (order.status === 'CONFIRMED') { await checkStatus(); return; }
       status.textContent = 'Pending test payment. Confirmation requires a verified server webhook.';
       const checkout = new window.Razorpay({ ...order.checkout,
@@ -88,6 +96,7 @@
     statusRequest++;
     localStorage.removeItem('test-registration-id'); localStorage.removeItem('test-request-key');
     confirmation.hidden = true; refresh.hidden = true; form.reset();
+    showNumber(null);
     updateAmount();
     status.textContent = 'New test. Previous entries remain saved for this browser session.';
   });

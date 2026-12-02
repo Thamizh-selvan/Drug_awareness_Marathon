@@ -15,6 +15,8 @@ from sqlalchemy import create_engine, func, select
 from demo.app import create_app
 from demo.razorpay_payments import bibs, entries
 
+ADDRESS = {"area_name": "Kalpaganur", "post": "Kalpaganur", "taluk": "Attur", "district": "Salem", "pincode": "636109"}
+
 
 @pytest.fixture
 def payment_site(tmp_path):
@@ -33,7 +35,7 @@ def payment_site(tmp_path):
 
 
 def register(client):
-    payload = {"name": "Demo Test Runner", "email": "runner@example.com", "phone": "+919000090000", "category": "3k", "shirt_size": "36", "request_key": str(uuid4()), "test_only": True}
+    payload = {"name": "Demo Test Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, "category": "3k", "shirt_size": "36", "request_key": str(uuid4()), "test_only": True}
     response = client.post("/api/registrations", json=payload)
     assert response.status_code == 201, response.text
     return response.json(), payload
@@ -54,6 +56,7 @@ def test_orders_are_server_owned_and_idempotent(payment_site):
     order, payload = register(client)
     again = client.post("/api/registrations", json=payload)
     assert again.json()["id"] == order["id"]
+    assert again.json()["registration_number"] == order["registration_number"] == "AK260001"
     assert gateway.order.create.call_count == 1
     assert gateway.order.create.call_args.args[0]["amount"] == 25000
     assert client.post("/api/registrations", json={**payload, "name": "Other Runner"}).status_code == 409
@@ -65,6 +68,37 @@ def test_orders_are_server_owned_and_idempotent(payment_site):
     assert "rzp_test_" not in client.get("/api/event").text
     assert "rzp_test_" not in client.get("/api/payments/config").text
     assert client.get("/.env").status_code == 404
+
+
+def test_address_is_required_stored_and_bound_to_request(payment_site):
+    client, gateway, _, _, database = payment_site
+    order, payload = register(client)
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        stored = connection.execute(select(entries).where(entries.c.id == order["id"])).mappings().one()
+        assert {field: stored[field] for field in ADDRESS} == ADDRESS
+    engine.dispose()
+    for field in ADDRESS:
+        missing = {key: value for key, value in payload.items() if key != field}
+        assert client.post("/api/registrations", json=missing).status_code == 422
+        changed = "600001" if field == "pincode" else "Different place"
+        assert client.post("/api/registrations", json={**payload, field: changed}).status_code == 409
+    for invalid in ("", "012345", "63610", "6361099", "636 109", "abcdef"):
+        assert client.post("/api/registrations", json={**payload, "pincode": invalid}).status_code == 422
+    assert client.post("/api/registrations", json={**payload, "area_name": "   "}).status_code == 422
+    assert gateway.order.create.call_count == 1
+    assert "area_name" not in order
+
+
+def test_registration_numbers_are_unique_before_payment(payment_site):
+    client, gateway, _, _, _ = payment_site
+    first, _ = register(client)
+    gateway.order.create.return_value["id"] = "order_" + token_hex(8)
+    second, _ = register(client)
+    assert first["registration_number"] == "AK260001"
+    assert second["registration_number"] == "AK260002"
+    assert first["status"] == second["status"] == "PENDING"
+    assert first["bib"] is None
 
 
 def test_raw_signature_and_amount_are_required(payment_site):
@@ -83,7 +117,7 @@ def test_raw_signature_and_amount_are_required(payment_site):
 def test_category_prices_are_server_owned(payment_site):
     client, gateway, secret, _, _ = payment_site
     gateway.order.create.return_value["amount"] = 30000
-    payload = {"name": "Price Test Runner", "email": "runner@example.com", "phone": "+919000090000", "category": "7k", "shirt_size": "50", "request_key": str(uuid4()), "test_only": True}
+    payload = {"name": "Price Test Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, "category": "7k", "shirt_size": "50", "request_key": str(uuid4()), "test_only": True}
     config = client.get("/api/payments/config").json()
     assert config["amounts_paise"] == {"3k": 25000, "7k": 30000}
     assert client.post("/api/registrations", json={**payload, "amount_paise": 25000}).status_code == 422
@@ -124,6 +158,7 @@ def test_capture_duplicate_paid_event_and_pdf(payment_site, caplog):
         page = pdf[0]
         text = page.get_textpage().get_text_range()
         assert "CONFIRMED - TEST PAYMENT" in text
+        assert "Registration number: AK260001" in text
         assert "3K: 3.4 km loop" in text
         assert "Annamalai" in text
         assert "T-shirt: 36" in text
@@ -186,7 +221,7 @@ def test_partial_refunds_do_not_double_count(payment_site):
 def test_missing_order_cannot_confirm_unfinished_order(payment_site):
     client, gateway, secret, _, _ = payment_site
     gateway.order.create.side_effect = TimeoutError()
-    payload = {"name": "Demo Runner", "email": "runner@example.com", "phone": "+919000090000", "category": "3k", "shirt_size": "28", "request_key": str(uuid4()), "test_only": True}
+    payload = {"name": "Demo Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, "category": "3k", "shirt_size": "28", "request_key": str(uuid4()), "test_only": True}
     assert client.post("/api/registrations", json=payload).status_code == 502
     event = {"event": "payment.captured", "payload": {"payment": {"entity": {"id": "pay_without_order", "order_id": None, "amount": 25000, "currency": "INR", "status": "captured"}}}}
     assert deliver(client, secret, event).json()["outcome"] == "unmatched_order_or_amount"

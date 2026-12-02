@@ -1,5 +1,6 @@
 from hashlib import sha256
-from io import BytesIO
+from io import BytesIO, StringIO
+import csv
 import hmac
 import json
 import logging
@@ -9,6 +10,8 @@ from secrets import token_urlsafe
 from threading import BoundedSemaphore
 import time
 from typing import Literal
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
 from argon2 import PasswordHasher, Type, extract_parameters
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -19,9 +22,12 @@ from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationError
 from sqlalchemy import Column, Float, Integer, MetaData, String, Table, case, delete, func, insert, literal, or_, select, union_all, update
 
-from demo.razorpay_payments import entries, jobs, refunds
+from demo.razorpay_payments import ParticipantDetails, allocate_number, entries, jobs, numbers, refunds
+from demo.database import padded_number, serialize_writes
 
 admin_metadata = MetaData()
 sessions = Table(
@@ -39,6 +45,33 @@ attempts = Table(
     Column("created_at", Float, nullable=False, index=True),
 )
 PASSWORD_HASHER = PasswordHasher()
+cash_batches = Table("cash_batches", admin_metadata,
+    Column("id", String, primary_key=True), Column("request_digest", String, nullable=False),
+    Column("receipt_reference", String, unique=True, nullable=False),
+    Column("total_paise", Integer, nullable=False), Column("created_at", String, nullable=False))
+audit = Table("admin_registration_audit", admin_metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True), Column("action", String, nullable=False),
+    Column("record_id", String, nullable=False), Column("credential", String, nullable=False),
+    Column("fields", String, nullable=False), Column("created_at", String, nullable=False))
+
+
+class CashParticipant(ParticipantDetails):
+    email: EmailStr | None = None
+
+
+class CashBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    request_key: UUID
+    group_name: str = Field(min_length=2, max_length=120)
+    receipt_reference: str = Field(min_length=2, max_length=120)
+    cash_received: Literal[True]
+    participants: list[CashParticipant] = Field(min_length=1, max_length=100)
+
+
+class ParticipantEdit(CashParticipant):
+    revision: int = Field(ge=1)
+
+
 IDLE_SECONDS = 15 * 60
 SESSION_SECONDS = 8 * 60 * 60
 LOGIN_WINDOW = 15 * 60
@@ -111,7 +144,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         now = time.time()
         client_hash = sha256((request.client.host if request.client else "unknown").encode()).hexdigest()
         with engine.begin() as connection:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            serialize_writes(connection)
             connection.execute(delete(attempts).where(attempts.c.created_at <= now - LOGIN_WINDOW))
             local_count = connection.scalar(select(func.count()).select_from(attempts).where(attempts.c.client_hash == client_hash))
             total_count = connection.scalar(select(func.count()).select_from(attempts))
@@ -157,31 +190,137 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
     def require_admin(request: Request):
         return authenticated(request)
 
+    categories = {category["id"]: category["fee_inr"] * 100 for category in config["categories"]}
+
+    def validate_participant(participant):
+        if participant.category not in categories or participant.shirt_size not in config["registration"]["tshirt_sizes"]:
+            raise HTTPException(422, "Choose a valid category and T-shirt size.")
+
+    csv_fields = ["name", "email", "phone", "category", "shirt_size", "area_name", "post", "taluk", "district", "pincode"]
+
+    @application.get("/api/admin/cash-template.csv")
+    def cash_template(session=Depends(require_admin)):
+        return Response(",".join(csv_fields) + "\r\n", media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="cash-participants-template.csv"'})
+
+    @application.post("/api/admin/cash-preview")
+    async def preview_cash(request: Request, session=Depends(require_admin)):
+        csrf_check(request, session)
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 262144:
+                raise HTTPException(413, "CSV must be smaller than 256 KB.")
+        try:
+            reader = csv.DictReader(StringIO(raw.decode("utf-8-sig")), strict=True)
+            if not reader.fieldnames or len(reader.fieldnames) != len(csv_fields) or set(reader.fieldnames) != set(csv_fields):
+                raise HTTPException(422, "CSV headings must match the cash participant template.")
+            participants = []
+            for row_number, row in enumerate(reader, start=2):
+                if len(participants) >= 100:
+                    raise HTTPException(422, "A batch can contain at most 100 players.")
+                row["email"] = row.get("email") or None
+                phone = (row.get("phone") or "").strip()
+                row["phone"] = "+91" + phone if len(phone) == 10 and phone.isascii() and phone.isdigit() else phone
+                try:
+                    participant = CashParticipant.model_validate(row)
+                    validate_participant(participant)
+                except (ValidationError, HTTPException):
+                    raise HTTPException(422, f"Invalid participant on CSV row {row_number}. Check required fields, email, phone, category, size and PIN code.") from None
+                participants.append(participant.model_dump(mode="json"))
+        except (UnicodeError, csv.Error):
+            raise HTTPException(422, "Upload a valid UTF-8 CSV file.") from None
+        if not participants:
+            raise HTTPException(422, "The CSV contains no players.")
+        return {"participants": participants, "total_paise": sum(categories[participant["category"]] for participant in participants)}
+
+    @application.post("/api/admin/cash-registrations", status_code=201)
+    def register_cash(payload: CashBatch, request: Request, session=Depends(require_admin)):
+        csrf_check(request, session)
+        for participant in payload.participants:
+            validate_participant(participant)
+        canonical = payload.model_dump_json()
+        digest = sha256(canonical.encode()).hexdigest()
+        batch_id = str(payload.request_key)
+        now = datetime.now(timezone.utc).isoformat()
+        fingerprints = [participant.model_dump_json() for participant in payload.participants]
+        if len(set(fingerprints)) != len(fingerprints):
+            raise HTTPException(422, "The batch contains identical participant rows.")
+        with engine.begin() as connection:
+            serialize_writes(connection)
+            previous = connection.execute(select(cash_batches).where(cash_batches.c.id == batch_id)).mappings().first()
+            if previous and previous["request_digest"] != digest:
+                raise HTTPException(409, "This batch request was already used with different details.")
+            if not previous:
+                if connection.scalar(select(cash_batches.c.id).where(cash_batches.c.receipt_reference == payload.receipt_reference)):
+                    raise HTTPException(409, "This cash receipt has already been recorded.")
+                total = sum(categories[participant.category] for participant in payload.participants)
+                connection.execute(insert(cash_batches).values(id=batch_id, request_digest=digest, receipt_reference=payload.receipt_reference, total_paise=total, created_at=now))
+                for participant in payload.participants:
+                    identifier = str(uuid4())
+                    details = participant.model_dump(mode="json")
+                    details["email"] = details["email"] or ""
+                    connection.execute(insert(entries).values(**details, id=identifier, owner_hash="admin-cash", request_key=str(uuid4()), amount_paise=categories[participant.category], currency="INR", status="PAID_CASH", payment_method="cash", group_name=payload.group_name, receipt_reference=payload.receipt_reference, cash_batch_id=batch_id, created_at=now))
+                    allocate_number(connection, identifier)
+                connection.execute(insert(audit).values(action="cash_batch_created", record_id=batch_id, credential=session["credential"], fields="[]", created_at=now))
+            else:
+                total = previous["total_paise"]
+            saved = connection.execute(select(entries.c.id, entries.c.name, numbers.c.id.label("number")).join(numbers, numbers.c.registration_id == entries.c.id).where(entries.c.cash_batch_id == batch_id).order_by(numbers.c.id)).mappings().all()
+        return {"batch_id": batch_id, "total_paise": total, "status": "PAID_CASH", "participants": [{"id": row["id"], "name": row["name"], "registration_number": f"AK26{row['number']:04d}"} for row in saved]}
+
+    @application.patch("/api/admin/registrations/{identifier}")
+    def edit_participant(identifier: UUID, payload: ParticipantEdit, request: Request, session=Depends(require_admin)):
+        csrf_check(request, session)
+        validate_participant(payload)
+        with engine.begin() as connection:
+            serialize_writes(connection)
+            current = connection.execute(select(entries).where(entries.c.id == str(identifier))).mappings().first()
+            if not current:
+                raise HTTPException(404, "Participant not found.")
+            if current["revision"] != payload.revision:
+                raise HTTPException(409, "This participant was changed. Refresh before editing again.")
+            if payload.category != current["category"]:
+                raise HTTPException(409, "Category and payment amounts cannot be changed here.")
+            if current["payment_method"] != "cash" and not payload.email:
+                raise HTTPException(422, "Online registrations require an email address.")
+            details = payload.model_dump(mode="json", exclude={"revision"})
+            details["email"] = details["email"] or ""
+            changed = [field for field, value in details.items() if current[field] != value]
+            if changed:
+                connection.execute(update(entries).where(entries.c.id == str(identifier)).values(**details, revision=current["revision"] + 1))
+                connection.execute(update(jobs).where(jobs.c.registration_id == str(identifier)).values(pdf=None, email_html=None))
+                connection.execute(insert(audit).values(action="participant_updated", record_id=str(identifier), credential=session["credential"], fields=json.dumps(changed), created_at=datetime.now(timezone.utc).isoformat()))
+        return {"id": str(identifier), "revision": current["revision"] + bool(changed)}
+
     refund_totals = select(refunds.c.payment_id, func.sum(refunds.c.amount).label("refunded_paise")).group_by(refunds.c.payment_id).subquery()
-    records = union_all(
+    combined = union_all(
         select(
-            entries.c.id, literal("razorpay").label("source"), entries.c.name, entries.c.email, entries.c.phone,
+            entries.c.id, entries.c.payment_method.label("source"), entries.c.name, entries.c.email, entries.c.phone,
             entries.c.category, entries.c.shirt_size, entries.c.amount_paise, entries.c.currency, entries.c.status,
-            case((entries.c.bib_number.is_not(None), literal("TEST-") + func.printf("%06d", entries.c.bib_number)), else_=None).label("bib"),
+            case((entries.c.bib_number.is_not(None), literal("TEST-") + padded_number(entries.c.bib_number, 6)), else_=None).label("bib"),
             entries.c.created_at, entries.c.order_id, entries.c.payment_id,
             func.coalesce(refund_totals.c.refunded_paise, 0).label("refunded_paise"),
-            func.coalesce(jobs.c.email_state, "pending").label("email_status"),
+            case((entries.c.payment_method == "cash", "not_applicable"), else_=func.coalesce(jobs.c.email_state, "pending")).label("email_status"),
             jobs.c.pdf.is_not(None).label("pdf_ready"),
+            entries.c.area_name, entries.c.post, entries.c.taluk, entries.c.district, entries.c.pincode,
+            entries.c.group_name, entries.c.receipt_reference, entries.c.cash_batch_id, entries.c.revision,
         ).outerjoin(jobs, jobs.c.registration_id == entries.c.id).outerjoin(refund_totals, refund_totals.c.payment_id == entries.c.payment_id),
         select(
             demo_entries.c.id, literal("simulator").label("source"), demo_entries.c.name, literal("").label("email"), demo_entries.c.phone,
             demo_entries.c.category, demo_entries.c.shirt_size, demo_payments.c.amount_paise, demo_payments.c.currency, func.upper(demo_payments.c.status).label("status"),
-            case((demo_payments.c.status == "success", literal("DEMO-") + func.printf("%06d", demo_payments.c.id)), else_=None).label("bib"),
+            case((demo_payments.c.status == "success", literal("DEMO-") + padded_number(demo_payments.c.id, 6)), else_=None).label("bib"),
             demo_entries.c.created_at, literal(None).label("order_id"), literal(None).label("payment_id"),
             literal(0).label("refunded_paise"), literal("not_applicable").label("email_status"), literal(False).label("pdf_ready"),
+            literal("").label("area_name"), literal("").label("post"), literal("").label("taluk"), literal("").label("district"), literal("").label("pincode"),
+            literal("").label("group_name"), literal("").label("receipt_reference"), literal(None).label("cash_batch_id"), literal(0).label("revision"),
         ).join(demo_payments, demo_payments.c.registration_id == demo_entries.c.id),
     ).subquery()
+    records = select(combined, case((numbers.c.id.is_not(None), literal("AK26") + padded_number(numbers.c.id, 4)), else_=None).label("registration_number")).outerjoin(numbers, numbers.c.registration_id == combined.c.id).subquery()
 
     def filtered_records(
         query: str = Query("", max_length=120),
-        source: Literal["all", "razorpay", "simulator"] = "all",
+        source: Literal["all", "razorpay", "cash", "simulator"] = "all",
         category: Literal["all", "3k", "7k"] = "all",
-        status: Literal["all", "CREATING_ORDER", "PENDING", "CONFIRMED", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED", "SUCCESS", "CANCELLED"] = "all",
+        status: Literal["all", "PAID_CASH", "CREATING_ORDER", "PENDING", "CONFIRMED", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED", "SUCCESS", "CANCELLED"] = "all",
         shirt_size: str = Query("", max_length=8),
     ):
         statement = select(records)
@@ -194,7 +333,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         if shirt_size:
             statement = statement.where(records.c.shirt_size == shirt_size)
         if query.strip():
-            statement = statement.where(or_(*(records.c[field].contains(query.strip(), autoescape=True) for field in ("id", "name", "email", "phone", "order_id", "payment_id", "bib"))))
+            statement = statement.where(or_(*(records.c[field].contains(query.strip(), autoescape=True) for field in ("id", "name", "email", "phone", "order_id", "payment_id", "bib", "registration_number", "group_name", "receipt_reference", "area_name", "post", "taluk", "district", "pincode"))))
         return statement
 
     @application.get("/api/admin/registrations")
@@ -212,12 +351,15 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         if len(rows) > 10000:
             raise HTTPException(413, "Too many registrations. Narrow the filters before exporting.")
         columns = [
-            ("id", "Registration ID"), ("source", "Source (test data)"), ("name", "Runner name"),
+            ("id", "Registration ID"), ("source", "Source"), ("name", "Runner name"),
             ("email", "Email"), ("phone", "Phone"), ("category", "Category"), ("shirt_size", "T-shirt size"),
             ("amount_paise", "Amount (INR)"), ("currency", "Currency"), ("status", "Payment status"),
             ("bib", "Bib"), ("created_at", "Registered at (UTC)"), ("order_id", "Razorpay order"),
             ("payment_id", "Razorpay payment"), ("refunded_paise", "Refunded (INR)"),
             ("email_status", "Confirmation email"), ("pdf_ready", "PDF generated"),
+            ("registration_number", "Registration number"), ("area_name", "Area name"), ("post", "Post"),
+            ("taluk", "Taluk"), ("district", "District"), ("pincode", "PIN code"),
+            ("group_name", "School / group"), ("receipt_reference", "Cash receipt reference"),
         ]
         workbook = Workbook(write_only=True)
         sheet = workbook.create_sheet("Registrations")
@@ -243,7 +385,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                     cell.data_type = "s"
                 cells.append(cell)
             sheet.append(cells)
-        sheet.auto_filter.ref = f"A1:Q{len(rows) + 1}"
+        sheet.auto_filter.ref = f"A1:{get_column_letter(len(columns))}{len(rows) + 1}"
         buffer = BytesIO()
         workbook.save(buffer)
         logger.info("admin action=export rows=%d", len(rows))
@@ -253,4 +395,4 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
 
     @application.get("/admin", response_class=HTMLResponse)
     def admin_page():
-        return templates.get_template("admin.html").render(event=config["event"], organiser=config["organiser"], sizes=config["registration"]["tshirt_sizes"])
+        return templates.get_template("admin.html").render(event=config["event"], organiser=config["organiser"], sizes=config["registration"]["tshirt_sizes"], categories=config["categories"])

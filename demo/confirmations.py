@@ -51,6 +51,8 @@ def confirmation_pdf(config, entry, origin):
     document.drawCentredString(297, 638, "CONFIRMED - TEST PAYMENT")
     document.setFont("Helvetica-Bold", 48)
     document.drawCentredString(297, 562, entry["bib"])
+    document.setFont("Helvetica", 12)
+    document.drawCentredString(297, 537, f"Registration number: {entry.get('registration_number') or '-'}")
     route = config["routes"][entry["category"].lower()]
     text = [entry["name"], f"{entry['category'].upper()}: {route['distance_m'] / 1000:.1f} km loop", f"T-shirt: {entry['shirt_size']}", f"Date: {config['event']['date']} / Asia/Kolkata", config["event"]["venue"], "Start &amp; finish: School ground (map link)"]
     position = 515

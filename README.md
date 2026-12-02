@@ -1,6 +1,6 @@
 # Run for Hope Test Preview
 
-A server-rendered event preview with SQLite, closed-loop course maps, a finisher-medal preview, a simulator and a separate **Razorpay test-mode** checkout. Neither flow collects real money or issues valid race entries. Use fictional names and test details only.
+A server-rendered event preview with local PostgreSQL (SQLite fallback), closed-loop course maps, a finisher-medal preview, a simulator and a separate **Razorpay test-mode** checkout. Neither flow collects real money or issues valid race entries. Use fictional names and test details only.
 
 ## Run Locally
 
@@ -16,6 +16,51 @@ Open **http://127.0.0.1:8787**. If the port is already occupied, choose another 
 The [HTML template](docs/wireframe.html) is now server-rendered with Jinja2; open it through the local server, not directly as a file. Restart the server after editing [event config](backend/app/config/event.yaml).
 
 Local secrets belong in `.env`, which is git-ignored along with its variants. [The example](.env.example) contains empty placeholders only. `python-dotenv` loads the root file without overriding existing environment variables. Never commit or share the filled file. On Render, enter secrets directly in the service's Environment settings, not in the repository.
+
+## Local PostgreSQL
+
+[compose.yaml](compose.yaml) runs PostgreSQL 16 in Docker, bound only to `127.0.0.1:55432`. Database: `attur_run_for_hope`; role: `attur`. The randomly generated password is stored privately in the ignored `.env.postgres` file. Do not share that file or print expanded Compose configuration.
+
+First-time setup, after installing Python dependencies:
+
+```powershell
+& .venv/Scripts/python.exe scripts/local-postgres.py init
+docker compose --env-file .env.postgres up -d --wait --wait-timeout 120 postgres
+```
+
+For an existing SQLite database, first start the latest app once using SQLite so its schema is current, then stop the app before migration. Keep it stopped through activation:
+
+```powershell
+& .venv/Scripts/python.exe scripts/local-postgres.py migrate --app-stopped
+& .venv/Scripts/python.exe scripts/local-postgres.py verify
+& .venv/Scripts/python.exe scripts/local-postgres.py activate --app-stopped
+```
+
+Migration snapshots SQLite, copies all application tables in a transaction, compares every row including PDFs, and preserves integer sequence high-water marks. It refuses to overwrite a non-empty PostgreSQL target. The original SQLite file remains untouched; snapshots are under `artifacts/backups`, and a counts-only report is under `artifacts/postgres-migration.json`. Verification uses database-independent primary-key ordering. The `verify` command compares against the migration snapshot and is only expected to match before new PostgreSQL writes.
+
+Activation adds only `DATABASE_URL` to `.env`, preserving other settings. Restart the app using the command above; `/api/health` must report `"database":"postgresql"`. PostgreSQL must be running whenever the app starts. With no `DATABASE_URL`, the app uses SQLite. Explicit SQLite paths in tests override the environment. Both `postgresql://` and `postgresql+psycopg://` URLs select Psycopg 3. PostgreSQL transactions use advisory locking for existing write workflows; sequences remain unique but may have gaps after rollbacks.
+
+For subsequent starts, run the Docker `up` command above, then start Uvicorn. To stop the database after stopping the app:
+
+```powershell
+docker compose --env-file .env.postgres stop postgres
+```
+
+Data lives in the named volume `attur-run-for-hope_postgres-data`, surviving container restarts and recreation. **Never run `docker compose down -v` unless you intend to delete that data.** A volume is not a backup. Create a consistent PostgreSQL custom-format backup while the container is running:
+
+```powershell
+& .venv/Scripts/python.exe scripts/local-postgres.py backup
+```
+
+The command saves a timestamped dump under `artifacts/backups`, restricts file access to the current account, and checks that `pg_restore` can read its archive catalogue. This is not a restore rehearsal. For recovery, use PostgreSQL 16 `pg_restore --exit-on-error --no-owner --dbname=<empty-recovery-database> <dump>` against a separate empty database, verify its records, then arrange a controlled switch. Do not restore over the active database. Keep encrypted off-device copies according to an approved retention policy; local dumps are not encrypted.
+
+Removing `DATABASE_URL` switches back to the old SQLite state, **not** to a current copy of PostgreSQL. Do not use that as rollback after new PostgreSQL writes without reconciling those records. This local setup does not change Render storage or enable live payments.
+
+Optional PostgreSQL integration tests use temporary isolated schemas and remove only those schemas:
+
+```powershell
+& .venv/Scripts/python.exe -c "import os, pytest; os.environ['RUN_POSTGRES_TESTS'] = '1'; raise SystemExit(pytest.main(['demo/test_postgres.py', '-q']))"
+```
 
 ## Render Free Preview
 
@@ -36,6 +81,18 @@ Hosted writes share a **60-per-minute** SlowAPI limit across testers. Hosted sto
 **Render Free sleeps after 15 minutes of inactivity and may take about a minute to wake up. SQLite data is lost on sleep, restart or redeploy.** The checkout displays this warning. A lost database means old entries and demo bibs may no longer exist; restart the test flow. No backup or durable data retention is promised. See [Render Free limits](https://render.com/docs/free).
 
 Local tests cover Render-style request handling. A live deployment and public URL still require a connected repository and an authenticated Render account.
+
+## Paid Hosted Deployment
+
+The primary deployment is <https://atturrunforhope.onrender.com>. Its separately managed Render service is `atturrunforhope`, in Singapore, with 512 MB RAM / 0.5 CPU compute. The original `track-demo-preview` service and its Free-only [render.yaml](render.yaml) remain separate; do not apply that Blueprint to the paid service.
+
+Use the same Python version, build command, single-worker start command and health path documented above. Automatic deployments remain off. The paid database is `atturrunforhope-db`: PostgreSQL 16, Singapore, 256 MB RAM / 0.1 CPU, 1 GB storage, with storage autoscaling and high availability disabled. Base monthly pricing is USD 7 web + USD 6 database + USD 0.30 storage = **USD 13.30**, before taxes, currency/card fees and metered usage. The Hobby workspace does not require a paid workspace upgrade.
+
+Set `DATABASE_URL` privately in the web service's Environment settings to this database's **internal** connection URL. Never put it in source, logs or chat. Deploy the PostgreSQL-capable revision and verify `/api/health` reports `"database":"postgresql"`; merely creating a database does not connect the application. The hosted database starts empty by choice: local test registrations and backups stay local. Keep external database access disabled when only Render's private network needs access.
+
+Paid web compute does not make the application's local filesystem durable. Registration records and generated PDFs are durable only when stored in the connected PostgreSQL database. Verify persistence across a web-service restart and review Render's backups/recovery settings; keep independent encrypted backups and rehearse recovery before real participant use. Do not remove `DATABASE_URL` or roll back to SQLite-only code after PostgreSQL receives writes. The old SQLite state is not a current copy of PostgreSQL.
+
+Admin credentials and Razorpay configuration are separate from this infrastructure upgrade. Live payments remain on hold, and the application remains TEST-only. The existing test webhook still targets `track-demo-preview`; do not switch it until the new service's test credentials and webhook delivery have been verified.
 
 ## Try The Checkout
 
@@ -86,13 +143,13 @@ When the input package is absent, the builder can use the existing root routes a
 
 ## Local Data
 
-SQLite creates `demo.sqlite3` outside the public directory. Simulator tables retain fictional name, phone, category, shirt size and outcome. The separate test-payment tables also retain the test email, provider order/payment IDs, webhook event IDs/body hashes, refunds, bib sequence and confirmation jobs/PDFs. Name, email and phone prefill Razorpay checkout. No card details or gateway secrets are stored in the database. Application webhook logs contain only event types and outcomes. Startup adds missing phone columns to existing demo databases without deleting records; older rows retain an empty phone and their historical shirt size.
+Storage uses PostgreSQL when `DATABASE_URL` is configured, otherwise SQLite creates `demo.sqlite3` outside the public directory. Simulator tables retain fictional name, phone, category, shirt size and outcome. The separate test-payment tables also retain the test email, provider order/payment IDs, webhook event IDs/body hashes, refunds, bib sequence and confirmation jobs/PDFs. Name, email and phone prefill Razorpay checkout. No card details or gateway secrets are stored in the database. Application webhook logs contain only event types and outcomes. Startup adds missing phone columns to existing demo databases without deleting records; older rows retain an empty phone and their historical shirt size.
 
 A random httpOnly, SameSite browser cookie scopes entry access. Its lifetime is 24 hours; expiry removes access, not the underlying database records. The cookie is not Secure on loopback HTTP and is Secure when the Render hostname is configured. This is not production authentication.
 
-**Clear my demo entries** deletes simulator records only. **Start another test** resets the checkout form, not saved Razorpay test records. To reset all local test data, stop the server first and remove the demo SQLite file and any associated WAL/SHM files. Database files, `.venv`, `.env` and bytecode are git-ignored. Do not enter real participant data.
+**Clear my demo entries** deletes simulator records only. **Start another test** resets the checkout form, not saved Razorpay test records. Deleting the SQLite file does not reset PostgreSQL. Back up the active database before any intentional reset. Database files, backups, `.venv`, `.env` and bytecode are git-ignored. Do not enter real participant data.
 
-The simulator shows the latest 10 session entries. Request keys, serialized SQLite writes and unique constraints prevent duplicate order creation, webhook processing and bib assignment while the database exists. There are no production slot holds or verified race-entry claims.
+The simulator shows the latest 10 session entries. Request keys, serialized database writes and unique constraints prevent duplicate order creation, webhook processing and bib assignment while the database exists. There are no production slot holds or verified race-entry claims.
 
 ## Administrator Access
 
@@ -108,17 +165,31 @@ The setup command preserves other `.env` settings and adds an Argon2id hash, not
 
 For an intentional password reset, run the same command with `--rotate` and restart **all** app instances. This invalidates old sessions. The command otherwise refuses to replace existing credentials. To disable admin access, set `ADMIN_PASSWORD_HASH` to an empty value and restart. On Render, enter only the generated hash in the service's private Environment settings and redeploy/restart; never upload the credentials file. These local admin changes are not deployed automatically.
 
-The read-only workspace combines Razorpay TEST and simulator records, including participant name, phone, email where collected, category, shirt size, amount, status, bib, registration time, provider references, refunded amount, and confirmation email/PDF state. Search names, contacts, bibs and IDs; filter by source, category, payment status and shirt size. Historical records may have blank phone numbers or letter-based sizes. No edit, delete, refund or payment-confirmation commands are exposed to this administrator.
+The workspace combines Razorpay TEST, simulator and admin-recorded cash entries. It includes participant name, phone, email where collected, address, category, shirt size, amount, status, registration number, bib, registration time, provider references, refunded amount, and confirmation email/PDF state. Search names, contacts, registration numbers, bibs, school/group names, receipt references and addresses; filter by source, category, payment status and shirt size. Historical records may have blank phone/address fields or letter-based sizes. Admins can record cash batches and correct participant details; there are no deletion, refund or manual online-payment confirmation commands.
 
 **Export Excel** downloads a genuine `.xlsx` workbook containing all matching records, not just the current page, up to 10,000 rows. Narrow the filters for larger datasets. Phone numbers remain text and participant input cannot become spreadsheet formulas. Exports contain personal information: restrict access, keep them off public/shared folders and delete them according to the organiser's retention policy. Exports are not encrypted by this app.
 
 Security controls include Argon2id password hashing, hashed opaque session tokens stored server-side, HttpOnly/SameSite=Strict cookies, hosted Secure cookies, 15-minute idle and 8-hour absolute expiry, server-side logout, password-rotation invalidation, strict same-origin login/logout/export checks, CSRF tokens, parameterized queries, escaped participant text, no-store responses, anti-framing and a self-only admin Content Security Policy. Participant data and credentials are not put in browser localStorage. Administrator logs contain actions/counts, not passwords or participant details.
 
-Login attempts are limited to five per connection IP and twenty total in 15 minutes, including successful attempts. Counters persist in SQLite across normal local process restarts; waiting 15 minutes restores access. The limiter deliberately ignores untrusted forwarded-IP headers. Behind Render's proxy, testers may share the same connection-IP limit. A global limit also lets an attacker temporarily deny new logins; it is not a replacement for upstream abuse protection.
+Login attempts are limited to five per connection IP and twenty total in 15 minutes, including successful attempts. Counters persist in the active database across normal local process restarts; waiting 15 minutes restores access. The limiter deliberately ignores untrusted forwarded-IP headers. Behind Render's proxy, testers may share the same connection-IP limit. A global limit also lets an attacker temporarily deny new logins; it is not a replacement for upstream abuse protection.
 
 **Before public use with real participant data:** require HTTPS and an MFA-protected identity-aware proxy or equivalent managed administrator identity, add edge rate limits, durable storage/backups, monitoring and access review, and obtain an independent security review. This is one shared administrator account, not individual administrator roles or an "unbreakable" system. Keep the single-worker preview configuration. Render Free's ephemeral SQLite also loses sessions, counters and registrations when its filesystem is replaced. The overall application remains TEST-only.
 
 Admin backend tests cover authentication, origin/CSRF rejection, idle/absolute expiry, password rotation, persistent throttling, hosted cookies/headers, filtered exports, formula injection and fail-closed configuration. The browser test uses synthetic API fixtures to check login, filtering, details, literal HTML-like names, downloads, logout, expired-session cleanup and mobile/desktop layout. Screenshots are under `artifacts/admin`.
+
+## Cash Registrations And Numbers
+
+In `/admin`, choose **Cash registration**. Enter the school/group name and a unique cash receipt reference. For one player, fill the form; for a school list, choose **School list (CSV)**, download the template and upload a UTF-8 CSV with up to 100 players. Preview the list and total, confirm **Cash received in full**, then choose **Record paid cash**. A 50-player school batch requires one receipt and one save, not 50 online payments. Amounts use the configured category fees: 3K INR 250 and 7K INR 300. Discounts, partial payments and payment-method conversions are not supported.
+
+The template columns are `name,email,phone,category,shirt_size,area_name,post,taluk,district,pincode`. Email is optional for cash entries; a parent/school contact number may be shared across players. Other fields are required. Use `3k`/`7k`, even shirt sizes 28-50, and a ten-digit Indian mobile number (optionally prefixed with `+91`). PIN codes must have six digits and cannot start with zero; this checks format, not a postal-address registry. CSV files are limited to 256 KB. A bad row prevents the entire save. Identical participant rows are rejected.
+
+Cash registration does not contact Razorpay. Entries are explicitly marked **PAID_CASH / Paid by cash**, with group and receipt details in admin search and Excel exports. Cash confirmation is the administrator's assertion that payment was received, not a verified bank transaction. Retrying the same batch is idempotent, and a receipt cannot be recorded twice. A new receipt with a new request is a separate batch; there is no universal identity-based duplicate check. Cash entries do not generate Razorpay TEST bibs or send confirmation emails automatically.
+
+Every payer/cash registration receives a shared sequential number starting at **AK260001**, then AK260002, and so on. Numbers are assigned when a record is created, even if an online payment is still pending or fails. They are **not proof of payment** and do not replace TEST/DEMO bib validity labels. The number appears in online registration status, admin details, cash results, exports, and newly generated online confirmation PDFs/emails. Simulator records keep their existing DEMO identifiers and do not consume this sequence. Existing payer records are backfilled once without changing their IDs, payment amounts, status or old bib numbers. Existing generated PDFs are not automatically regenerated just for backfilling.
+
+Open participant details and choose **Edit participant** to correct name, email, phone, address or T-shirt size. Category, price, payment state, registration number and provider references stay unchanged. Stale concurrent edits are rejected. Historical entries need missing required contact/address fields filled before saving. Cash creation and corrections have a database audit trail of action, record ID, changed field names, timestamp and administrator credential fingerprint, without duplicating participant values. Existing sent emails cannot be recalled; a corrected online bib PDF is regenerated on the next owner status check.
+
+**These changes do not activate live Razorpay.** A Free preview using SQLite can lose cash records and the numbering sequence on restart/redeploy. Use connected PostgreSQL for durable storage, verify backups and recovery, and complete the approved event details and live-payment launch requirements before actual school payments. Only use fictional data while evaluating this preview.
 
 ## Course Maps
 
@@ -133,7 +204,7 @@ Root and public route files now contain the supplied v2 loops, replacing v1 rout
 
 The map uses pinned Leaflet 1.9.4 from unpkg, with integrity checks, and attributed OpenStreetMap tiles. The fit control uses a pinned Lucide icon. Map JavaScript and tiles load as the section approaches the viewport. An internet connection is needed for the map assets; route details and downloads remain available if the map library fails. HTTP hosting is required. Course metadata is displayed as supplied, not as certification of the route or a replacement for organiser instructions.
 
-After pushing an update, use **Manual Deploy > Deploy latest commit** on Render's `track-demo-preview` service. Automatic deploys are disabled. A redeploy clears the hosted demo SQLite data.
+After pushing an update, use **Manual Deploy > Deploy latest commit** on Render's `atturrunforhope` service. Automatic deploys are disabled. Verify PostgreSQL health after deployment. The separate `track-demo-preview` service remains unchanged unless explicitly deployed; its ephemeral SQLite data can be lost on redeploy.
 
 OpenStreetMap requires browser tile requests to include an accurate Referer. The app uses `Referrer-Policy: strict-origin-when-cross-origin`, which sends only the site origin to cross-site tile servers, not the page path or query. Do not replace it with `no-referrer`: that violates the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) and can produce blocked map images. Normal browser tile caching remains enabled.
 
@@ -173,7 +244,7 @@ Checkout's `name`, `description`, `image`, `key` and `order_id` options match [S
 
 Supported events: `payment.captured`, `payment.failed`, `order.paid`, `refund.processed`. Webhook event IDs and payment IDs are idempotent, amount/currency/order must match, late failures do not undo capture, and refunds received before capture are retained. Full or partial refunds block bib downloads pending organiser review. A timed-out order creation is not automatically retried because it may already exist at Razorpay; reconcile it before another attempt.
 
-Confirmation jobs and PDFs are stored in SQLite. Background work happens after the webhook response, and pending PDF work retries when the owner checks status. Optional SMTP uses STARTTLS and `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`. Without SMTP, PDF downloads still work and email status is `disabled`. Delivery failures/ambiguous sends require operator review; there is no claim of exactly-once SMTP delivery. Durable workers/retries remain a go-live requirement.
+Confirmation jobs and PDFs are stored in the active database. Background work happens after the webhook response, and pending PDF work retries when the owner checks status. Optional SMTP uses STARTTLS and `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`. Without SMTP, PDF downloads still work and email status is `disabled`. Delivery failures/ambiguous sends require operator review; there is no claim of exactly-once SMTP delivery. Durable workers/retries remain a go-live requirement.
 
 ### Test Checklist
 
@@ -202,7 +273,7 @@ Verified on 2026-11-30: actual sandbox captures at INR 250 / size 28 and INR 300
 
 ## Go-live
 
-- Upgrade to paid Render web hosting and paid PostgreSQL **before live mode**. Free web instances sleep and lose SQLite state; free Render PostgreSQL, if provisioned, has an expiry. No paid services are created by this update.
+- Verify the paid Render service is connected to paid PostgreSQL **before live mode**, including restart persistence, monitoring and recovery. Free web instances sleep and lose SQLite state; free Render PostgreSQL, if provisioned, has an expiry. Paid infrastructure alone does not make this application production-ready.
 - Migrate data with reviewed migrations, add durable confirmation workers, backups, reconciliation, authenticated recovery/check-in, slot caps, consent/privacy controls and abuse protection.
 - Verify organiser KYC, fees, medal year/design, route approval and legal policies. Replace TEST-only fulfilment with a separately reviewed production flow; simply inserting live keys will not enable this preview.
 - An optional custom domain requires trusted-host/public-origin configuration and HTTPS. Update the Razorpay webhook URL and branding URLs when changing domains.
@@ -210,8 +281,8 @@ Verified on 2026-11-30: actual sandbox captures at INR 250 / size 28 and INR 300
 
 ## Scope
 
-This is the user-requested interactive demo extension to Phase 1, not completion of the original scaffold or registration phases. SQLite is the chosen demo database; PostgreSQL 16 remains the production plan unless revised. The existing HTML preview is retained rather than prematurely migrating the public site to React.
+This is the user-requested interactive demo extension to Phase 1, not completion of the original scaffold or registration phases. PostgreSQL 16 is supported locally through Docker and on the paid Render deployment; SQLite remains the fallback for tests and the separate Free preview. The existing HTML preview is retained rather than prematurely migrating the public site to React.
 
-Razorpay test webhooks, TEST PDF/email generation and a read-only password-protected administrator workspace are implemented. Real registration, production slot holds, formal migrations, full consents, individual admin/check-in roles, Turnstile, QR/calendar delivery, legal approval and full Tamil localisation remain pending. Pledge counts and legal pages are placeholders. Do not expose simulator endpoints as a production registration service.
+Razorpay test webhooks, TEST PDF/email generation, registration numbers and a password-protected administrator workspace with cash batches and participant corrections are implemented. Production registration, slot holds, formal migrations, full consents, individual admin/check-in roles, Turnstile, QR/calendar delivery, legal approval and full Tamil localisation remain pending. Pledge counts and legal pages are placeholders. Do not expose simulator endpoints as a production registration service.
 
 See [design specification](docs/design.md) and [research](docs/research.md) for the larger phased plan.

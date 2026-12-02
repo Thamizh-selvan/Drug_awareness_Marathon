@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from dotenv import load_dotenv
 from demo.razorpay_payments import install_payments, payment_metadata
 from demo.admin import admin_metadata, install_admin
+from demo.database import database_engine, serialize_writes
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -22,8 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import Column, ForeignKey, Integer, MetaData, String, Table, UniqueConstraint
-from sqlalchemy import create_engine, delete, func, insert, inspect, select, update
-from sqlalchemy.engine import URL
+from sqlalchemy import delete, func, insert, inspect, select, update
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,17 +69,13 @@ class DemoPayment(BaseModel):
     outcome: Literal["success", "failed", "cancelled"]
 
 
-def create_app(database_path: Path | None = None) -> FastAPI:
+def create_app(database_path: Path | None = None, *, database_url: str | None = None) -> FastAPI:
     load_dotenv(ROOT / ".env", override=False)
     render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip().lower()
     if render_host and not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.onrender\.com", render_host):
         raise ValueError("RENDER_EXTERNAL_HOSTNAME must be the assigned onrender.com hostname.")
     public_origin = f"https://{render_host}" if render_host else None
-    database_path = database_path or ROOT / "demo.sqlite3"
-    engine = create_engine(
-        URL.create("sqlite", database=str(database_path)),
-        connect_args={"check_same_thread": False, "timeout": 10},
-    )
+    engine = database_engine(database_path, database_url)
     with (ROOT / "backend/app/config/event.yaml").open(encoding="utf-8") as config_file:
         settings = EventConfig.model_validate(yaml.safe_load(config_file))
     settings.check_assets(ROOT / "frontend/public")
@@ -90,15 +86,27 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         with engine.begin() as connection:
-            connection.exec_driver_sql("PRAGMA journal_mode=WAL")
-        metadata.create_all(engine)
-        payment_metadata.create_all(engine)
-        admin_metadata.create_all(engine)
+            if engine.dialect.name == "sqlite":
+                connection.exec_driver_sql("PRAGMA journal_mode=WAL")
         with engine.begin() as connection:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            serialize_writes(connection)
+            metadata.create_all(connection)
+            payment_metadata.create_all(connection)
+            admin_metadata.create_all(connection)
             for table_name in ("demo_registrations", "test_registrations"):
                 if "phone" not in {column["name"] for column in inspect(connection).get_columns(table_name)}:
                     connection.exec_driver_sql(f"ALTER TABLE {table_name} ADD COLUMN phone VARCHAR NOT NULL DEFAULT ''")
+            existing_columns = {column["name"] for column in inspect(connection).get_columns("test_registrations")}
+            for column_name in ("area_name", "post", "taluk", "district", "pincode", "group_name", "receipt_reference"):
+                if column_name not in existing_columns:
+                    connection.exec_driver_sql(f"ALTER TABLE test_registrations ADD COLUMN {column_name} VARCHAR NOT NULL DEFAULT ''")
+            for column_name, definition in (("payment_method", "VARCHAR NOT NULL DEFAULT 'razorpay'"), ("cash_batch_id", "VARCHAR"), ("revision", "INTEGER NOT NULL DEFAULT 1")):
+                if column_name not in existing_columns:
+                    connection.exec_driver_sql(f"ALTER TABLE test_registrations ADD COLUMN {column_name} {definition}")
+            from demo.razorpay_payments import allocate_number, entries, numbers
+            previous = connection.execute(select(entries.c.id).outerjoin(numbers, numbers.c.registration_id == entries.c.id).where(numbers.c.id.is_(None)).order_by(entries.c.created_at, entries.c.id)).scalars().all()
+            for identifier in previous:
+                allocate_number(connection, identifier)
         yield
         engine.dispose()
 
@@ -168,7 +176,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     def health():
         with engine.connect() as connection:
             connection.exec_driver_sql("SELECT 1")
-        return {"status": "ok", "mode": "demo", "database": "sqlite"}
+        return {"status": "ok", "mode": "demo", "database": engine.dialect.name}
 
     @application.get("/api/demo/registrations")
     def my_registrations(request: Request):
@@ -185,7 +193,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         if payload.category not in categories or payload.shirt_size not in config["registration"]["tshirt_sizes"]:
             raise HTTPException(422, "Choose an available category and shirt size.")
         with engine.begin() as connection:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            serialize_writes(connection)
             previous = connection.execute(order_query().where(
                 registrations.c.owner_hash == owner,
                 registrations.c.request_key == str(payload.request_key),
@@ -214,7 +222,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     def simulate_payment(identifier: UUID, payload: DemoPayment, request: Request):
         owner = owner_hash(request)
         with engine.begin() as connection:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            serialize_writes(connection)
             query = order_query().where(registrations.c.id == str(identifier), registrations.c.owner_hash == owner)
             current = connection.execute(query).mappings().first()
             if not current:
@@ -231,7 +239,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     def clear_my_demo(request: Request):
         owner = owner_hash(request)
         with engine.begin() as connection:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            serialize_writes(connection)
             owned_ids = select(registrations.c.id).where(registrations.c.owner_hash == owner)
             connection.execute(delete(payments).where(payments.c.registration_id.in_(owned_ids)))
             connection.execute(delete(registrations).where(registrations.c.owner_hash == owner))

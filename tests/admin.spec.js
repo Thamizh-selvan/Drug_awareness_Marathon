@@ -38,7 +38,7 @@ test('admin sign-in, filters, details and export keep participant data protected
   await page.locator('[name="query"]').fill('missing');
   await expect(page.locator('#empty')).toBeVisible();
   await page.locator('[name="query"]').fill('');
-  await page.locator('[name="category"]').selectOption('7k');
+  await page.locator('#filters [name="category"]').selectOption('7k');
   await expect(page.locator('#registration-rows')).toContainText('TEST-000001');
   await page.getByRole('button', { name: `Details for ${participant.name}`, exact: true }).click();
   await expect(page.locator('#detail-values')).toContainText('order_fixture');
@@ -65,4 +65,87 @@ test('admin sign-in, filters, details and export keep participant data protected
   await page.locator('#refresh').click();
   await expect(page.locator('#login-view')).toBeVisible();
   await expect(page.locator('#registration-rows')).toBeEmpty();
+});
+
+test('admin records single and school cash entries and edits player details', async ({ page }) => {
+  let signedIn = true;
+  const records = [];
+  const requests = [];
+  const player = { name: 'Cash Runner', email: null, phone: '+919000090000', category: '3k', shirt_size: '28', area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' };
+  const school = Array.from({ length: 50 }, (_, index) => ({ ...player, name: `School Player ${index + 1}` }));
+  await page.route('**/api/admin/**', route => {
+    const request = route.request(); const path = new URL(request.url()).pathname;
+    if (!signedIn) return route.fulfill({ status: 401, json: { detail: 'Administrator sign-in required.' } });
+    if (path.endsWith('/session')) return route.fulfill({ json: { csrf: 'cash-fixture-token', idle_seconds: 900 } });
+    if (request.method() !== 'GET') expect(request.headers()['x-admin-csrf']).toBe('cash-fixture-token');
+    if (path.endsWith('/cash-preview')) return route.fulfill({ json: { participants: school, total_paise: 1250000 } });
+    if (path.endsWith('/cash-registrations')) {
+      const payload = request.postDataJSON(); requests.push(payload);
+      const added = payload.participants.map(participant => {
+        const index = records.length + 1;
+        const record = { ...participant, id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, registration_number: `AK26${String(index).padStart(4, '0')}`, revision: 1, group_name: payload.group_name, receipt_reference: payload.receipt_reference, source: 'cash', amount_paise: 25000, currency: 'INR', status: 'PAID_CASH', bib: null, created_at: '2026-12-01T00:00:00Z', refunded_paise: 0, email_status: 'not_applicable', pdf_ready: false };
+        records.push(record); return record;
+      });
+      return route.fulfill({ status: 201, json: { participants: added, total_paise: added.length * 25000, status: 'PAID_CASH' } });
+    }
+    if (request.method() === 'PATCH') {
+      const payload = request.postDataJSON(); expect(payload.revision).toBe(1);
+      Object.assign(records.find(record => path.endsWith(record.id)), payload, { revision: 2 });
+      return route.fulfill({ json: { revision: 2 } });
+    }
+    return route.fulfill({ json: { items: records.slice(0, 25), total: records.length } });
+  });
+  await page.goto('/admin');
+  await page.locator('#new-cash').click();
+  await page.locator('#cash-form [name="group_name"]').fill('School One');
+  await page.locator('#cash-form [name="receipt_reference"]').fill('RECEIPT-001');
+  for (const [field, value] of Object.entries(player)) {
+    if (value === null) continue;
+    const input = page.locator(`#cash-form [name="${field}"]`);
+    if (['category', 'shirt_size'].includes(field)) await input.selectOption(value);
+    else await input.fill(value);
+  }
+  await page.locator('#cash-save').click();
+  expect(requests).toHaveLength(0);
+  await page.locator('#cash-form [name="cash_received"]').check();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.locator('#cash-dialog').evaluate(element => { element.scrollTop = 0; });
+    await mkdir('artifacts/admin', { recursive: true });
+    await page.screenshot({ path: `artifacts/admin/cash-${width}.png` });
+    expect(await page.locator('#cash-dialog').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.locator('#cash-save').click();
+  await expect(page.locator('#cash-results')).toContainText('AK260001');
+  expect(requests[0]).toMatchObject({ cash_received: true, participants: [player] });
+  await page.locator('#close-cash').click();
+  await expect(page.locator('#registration-rows')).toContainText('PAID BY CASH');
+  await page.getByRole('button', { name: 'Details for Cash Runner', exact: true }).click();
+  await page.locator('#edit-participant').click();
+  await expect(page.locator('#edit-form [name="category"]')).toBeDisabled();
+  await page.locator('#edit-form [name="name"]').fill('Corrected Cash Runner');
+  await page.locator('#edit-form button[type="submit"]').click();
+  await expect(page.locator('#registration-rows')).toContainText('Corrected Cash Runner');
+  await expect(page.locator('#registration-rows')).toContainText('AK260001');
+  await page.locator('#new-cash').click();
+  await page.locator('#cash-form [name="group_name"]').fill('School Two');
+  await page.locator('#cash-form [name="receipt_reference"]').fill('RECEIPT-002');
+  await page.locator('#cash-form [value="csv"]').check();
+  await page.locator('#cash-file').setInputFiles({ name: 'school.csv', mimeType: 'text/csv', buffer: Buffer.from('name,email,phone,category,shirt_size,area_name,post,taluk,district,pincode\n') });
+  await expect(page.locator('#cash-preview tr')).toHaveCount(50);
+  await expect(page.locator('#cash-total')).toContainText('50 players');
+  await expect(page.locator('#cash-total')).toContainText('12,500.00');
+  await page.locator('#cash-form [name="cash_received"]').check();
+  await page.locator('#cash-save').click();
+  await expect(page.locator('#cash-results li')).toHaveCount(50);
+  expect(requests[1].participants).toHaveLength(50);
+  expect(requests[1].request_key).not.toBe(requests[0].request_key);
+  await page.locator('#close-cash').click();
+  signedIn = false;
+  await page.locator('#refresh').click();
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#cash-preview')).toBeEmpty();
+  await expect(page.locator('#cash-results')).toBeEmpty();
+  await expect(page.locator('#cash-form [name="group_name"]')).toHaveValue('');
 });

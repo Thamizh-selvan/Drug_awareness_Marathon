@@ -9,7 +9,7 @@ import pytest
 from openpyxl import load_workbook
 from sqlalchemy import create_engine, insert, select, update
 
-from demo.admin import PASSWORD_HASHER, attempts, sessions
+from demo.admin import PASSWORD_HASHER, attempts, audit, sessions
 from demo.app import create_app
 from demo.razorpay_payments import entries, refunds
 
@@ -198,3 +198,119 @@ def test_setup_creates_only_strong_hash_and_refuses_accidental_rotation(tmp_path
         assert password not in (tmp_path / ".env").read_text()
         with pytest.raises(SystemExit):
             setup.main()
+
+
+def cash_payload(count=1):
+    return {"request_key": str(uuid4()), "group_name": "School batch", "receipt_reference": "CASH-" + str(uuid4()), "cash_received": True,
+            "participants": [{"name": f"School Runner {index + 1}", "phone": "+919000090000", "category": "3k" if index % 2 == 0 else "7k", "shirt_size": "36", "area_name": "Kalpaganur", "post": "Kalpaganur", "taluk": "Attur", "district": "Salem", "pincode": "636109"} for index in range(count)]}
+
+
+def test_cash_batch_is_protected_atomic_and_idempotent(admin_site):
+    client, password, _ = admin_site
+    payload = cash_payload(50)
+    endpoint = "/api/admin/cash-registrations"
+    assert client.post(endpoint, json=payload).status_code == 401
+    session = client.post("/api/admin/login", json={"password": password}).json()
+    assert client.post(endpoint, json=payload).status_code == 403
+    client.headers["X-Admin-CSRF"] = session["csrf"]
+    assert client.post(endpoint, json=payload, headers={"Origin": "https://evil.example"}).status_code == 403
+    bad = cash_payload(50)
+    bad["participants"][-1]["pincode"] = "123"
+    assert client.post(endpoint, json=bad).status_code == 422
+    assert client.get("/api/admin/registrations").json()["total"] == 0
+    with patch("requests.sessions.Session.request", side_effect=AssertionError("Cash must not call the payment provider")):
+        response = client.post(endpoint, json=payload)
+    assert response.status_code == 201, response.text
+    batch = response.json()
+    assert batch["total_paise"] == 1375000
+    assert [row["registration_number"] for row in batch["participants"]] == [f"AK26{index:04d}" for index in range(1, 51)]
+    assert client.post(endpoint, json=payload).json() == batch
+    assert client.post(endpoint, json={**payload, "group_name": "Other school"}).status_code == 409
+    assert client.post(endpoint, json={**payload, "request_key": str(uuid4())}).status_code == 409
+    assert client.post(endpoint, json={**cash_payload(), "cash_received": False}).status_code == 422
+    assert client.get("/api/admin/registrations?source=cash&status=PAID_CASH").json()["total"] == 50
+    assert client.get("/api/admin/registrations?query=AK260050").json()["total"] == 1
+    exported = client.post("/api/admin/export?source=cash")
+    workbook = load_workbook(BytesIO(exported.content))
+    rows = list(workbook.active.values)
+    assert len(rows) == 51
+    assert "Registration number" in rows[0] and "Cash receipt reference" in rows[0]
+    assert rows[1][rows[0].index("PIN code")] == "636109"
+    workbook.close()
+
+
+def test_admin_edits_preserve_numbers_and_payments(admin_site):
+    client, password, database = admin_site
+    session = client.post("/api/admin/login", json={"password": password}).json()
+    client.headers["X-Admin-CSRF"] = session["csrf"]
+    payload = cash_payload()
+    saved = client.post("/api/admin/cash-registrations", json=payload).json()["participants"][0]
+    endpoint = f"/api/admin/registrations/{saved['id']}"
+    changes = {**payload["participants"][0], "name": "Corrected Runner", "revision": 1}
+    assert client.patch(endpoint, json=changes, headers={"X-Admin-CSRF": "wrong"}).status_code == 403
+    assert client.patch(endpoint, json={**changes, "status": "CONFIRMED"}).status_code == 422
+    assert client.patch(endpoint, json={**changes, "category": "7k"}).status_code == 409
+    assert client.patch(endpoint, json=changes).json()["revision"] == 2
+    assert client.patch(endpoint, json=changes).status_code == 409
+    row = client.get("/api/admin/registrations").json()["items"][0]
+    assert row["name"] == changes["name"] and row["registration_number"] == "AK260001"
+    assert row["status"] == "PAID_CASH" and row["amount_paise"] == 25000 and row["order_id"] is None
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        actions = connection.execute(select(audit)).mappings().all()
+        assert [action["action"] for action in actions] == ["cash_batch_created", "participant_updated"]
+        assert actions[1]["fields"] == '["name"]'
+    engine.dispose()
+
+
+def test_cash_concurrent_batches_and_restart_keep_numbers(admin_site):
+    from concurrent.futures import ThreadPoolExecutor
+    client, password, database = admin_site
+    session = client.post("/api/admin/login", json={"password": password}).json()
+    client.headers["X-Admin-CSRF"] = session["csrf"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda payload: client.post("/api/admin/cash-registrations", json=payload), [cash_payload(), cash_payload()]))
+    assert all(response.status_code == 201 for response in responses)
+    assert {response.json()["participants"][0]["registration_number"] for response in responses} == {"AK260001", "AK260002"}
+    with TestClient(create_app(database), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as restarted:
+        token = restarted.post("/api/admin/login", json={"password": password}).json()["csrf"]
+        response = restarted.post("/api/admin/cash-registrations", json=cash_payload(), headers={"X-Admin-CSRF": token})
+        assert response.json()["participants"][0]["registration_number"] == "AK260003"
+
+
+def test_cash_csv_preview_is_validated_and_does_not_save(admin_site):
+    client, password, _ = admin_site
+    assert client.get("/api/admin/cash-template.csv").status_code == 401
+    session = client.post("/api/admin/login", json={"password": password}).json()
+    header = client.get("/api/admin/cash-template.csv").text
+    body = header + '"Runner, School",,9000090000,3k,28,Kalpaganur,Kalpaganur,Attur,Salem,636109\r\n'
+    assert client.post("/api/admin/cash-preview", content=body).status_code == 403
+    client.headers["X-Admin-CSRF"] = session["csrf"]
+    response = client.post("/api/admin/cash-preview", content=body)
+    assert response.status_code == 200
+    assert response.json()["participants"][0]["name"] == "Runner, School"
+    assert response.json()["participants"][0]["phone"] == "+919000090000"
+    assert response.json()["total_paise"] == 25000
+    assert client.get("/api/admin/registrations").json()["total"] == 0
+    assert client.post("/api/admin/cash-preview", content=body.replace("636109", "123")).status_code == 422
+    assert client.post("/api/admin/cash-preview", content="name,name\nA,B").status_code == 422
+    assert client.post("/api/admin/cash-preview", content=header).status_code == 422
+    assert client.post("/api/admin/cash-preview", content=b"x" * 262145).status_code == 413
+
+
+def test_legacy_records_gain_address_and_stable_numbers(admin_site):
+    client, password, database = admin_site
+    seed_registrations(client, database)
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        identifier = connection.scalar(select(entries.c.id))
+        for field in ("area_name", "post", "taluk", "district", "pincode", "payment_method", "group_name", "receipt_reference", "cash_batch_id", "revision"):
+            connection.exec_driver_sql(f"ALTER TABLE test_registrations DROP COLUMN {field}")
+    engine.dispose()
+    for _ in range(2):
+        with TestClient(create_app(database), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as restarted:
+            assert restarted.post("/api/admin/login", json={"password": password}).status_code == 200
+            row = restarted.get("/api/admin/registrations?source=razorpay").json()["items"][0]
+            assert row["id"] == identifier and row["registration_number"] == "AK260001"
+            assert row["area_name"] == row["pincode"] == ""
+            assert row["status"] == "PARTIALLY_REFUNDED" and row["amount_paise"] == 30000

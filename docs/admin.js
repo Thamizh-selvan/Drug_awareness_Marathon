@@ -8,6 +8,18 @@
   const logout = document.getElementById('logout');
   const exportButton = document.getElementById('export');
   const dialog = document.getElementById('registration-details');
+  const cashDialog = document.getElementById('cash-dialog');
+  const cashForm = document.getElementById('cash-form');
+  const editDialog = document.getElementById('edit-dialog');
+  const editForm = document.getElementById('edit-form');
+  const cashPreview = document.getElementById('cash-preview');
+  let selectedItem;
+  let cashKey;
+  let cashPlayers = [];
+  let cashTotal = 0;
+  let importSequence = 0;
+  let importing = false;
+  let cashSaving = false;
   let csrf = '';
   let idleSeconds = 900;
   let idleTimer;
@@ -32,6 +44,13 @@
     document.getElementById('detail-values').replaceChildren();
     document.getElementById('result-count').textContent = '';
     dialog.close(); filters.reset();
+    cashDialog.close(); editDialog.close(); cashForm.reset(); editForm.reset();
+    selectedItem = null; cashPlayers = []; cashKey = null; importSequence++;
+    cashPreview.replaceChildren(); document.getElementById('cash-results').replaceChildren();
+    document.getElementById('cash-file').value = '';
+    document.getElementById('edit-title').textContent = 'Edit participant';
+    document.getElementById('cash-notice').textContent = '';
+    document.getElementById('edit-notice').textContent = '';
     workspace.hidden = true; logout.hidden = true; loginView.hidden = false;
     loginForm.reset(); message(text);
   }
@@ -77,12 +96,12 @@
       const row = document.createElement('tr');
       const participant = cell(row, '');
       const name = document.createElement('strong'); name.textContent = item.name;
-      const source = document.createElement('small'); source.textContent = item.source === 'razorpay' ? 'Razorpay test' : 'Simulator';
+      const source = document.createElement('small'); source.textContent = [item.registration_number, item.source === 'cash' ? 'Paid by cash' : item.source === 'razorpay' ? 'Razorpay test' : 'Simulator'].filter(Boolean).join(' / ');
       participant.append(name, source);
       const contact = cell(row, item.phone || '-');
       const email = document.createElement('small'); email.textContent = item.email; contact.append(email);
       cell(row, item.category.toUpperCase()); cell(row, item.shirt_size); cell(row, money(item.amount_paise, item.currency));
-      const status = document.createElement('span'); status.className = `status ${item.status.toLowerCase()}`; status.textContent = item.status.replaceAll('_', ' ');
+      const status = document.createElement('span'); status.className = `status ${item.status.toLowerCase()}`; status.textContent = item.status === 'PAID_CASH' ? 'PAID BY CASH' : item.status.replaceAll('_', ' ');
       cell(row, '').append(status); cell(row, item.bib); cell(row, date(item.created_at));
       const button = document.createElement('button');
       button.type = 'button'; button.className = 'icon-button'; button.dataset.index = index;
@@ -151,9 +170,13 @@
     const button = event.target.closest('button[data-index]');
     if (!button) return;
     const item = items[Number(button.dataset.index)];
+    selectedItem = item;
+    document.getElementById('edit-participant').hidden = !['cash', 'razorpay'].includes(item.source);
     const values = document.getElementById('detail-values'); values.replaceChildren();
     const fields = [
       ['Registration ID', item.id], ['Participant', item.name], ['Phone', item.phone], ['Email', item.email],
+      ['Registration number', item.registration_number], ['School / group', item.group_name], ['Cash receipt', item.receipt_reference],
+      ['Area name', item.area_name], ['Post', item.post], ['Taluk', item.taluk], ['District', item.district], ['PIN code', item.pincode],
       ['Source', item.source], ['Category', item.category.toUpperCase()], ['T-shirt size', item.shirt_size],
       ['Amount', money(item.amount_paise, item.currency)], ['Payment status', item.status], ['Bib', item.bib],
       ['Registered', date(item.created_at)], ['Razorpay order', item.order_id], ['Razorpay payment', item.payment_id],
@@ -166,6 +189,116 @@
     dialog.showModal();
   });
   document.getElementById('close-details').addEventListener('click', () => dialog.close());
+  const participantFields = ['name', 'email', 'phone', 'category', 'shirt_size', 'area_name', 'post', 'taluk', 'district', 'pincode'];
+  function participantFrom(form) {
+    const participant = Object.fromEntries(participantFields.map(field => [field, form.elements.namedItem(field).value.trim()]));
+    participant.email ||= null;
+    if (/^[6-9][0-9]{9}$/.test(participant.phone)) participant.phone = '+91' + participant.phone;
+    return participant;
+  }
+  function updateCashTotal() {
+    const bulk = cashForm.elements.entry_mode.value === 'csv';
+    const count = bulk ? cashPlayers.length : 1;
+    const amount = bulk ? cashTotal : Number(cashForm.elements.category.selectedOptions[0].dataset.amount);
+    document.getElementById('cash-total').textContent = `${count} player${count === 1 ? '' : 's'} / ${money(amount)}`;
+    document.getElementById('cash-save').disabled = cashSaving || importing || (bulk && !count);
+  }
+  function switchCashMode() {
+    const bulk = cashForm.elements.entry_mode.value === 'csv';
+    document.getElementById('cash-manual').hidden = bulk;
+    document.getElementById('cash-manual').disabled = bulk;
+    document.getElementById('cash-import').hidden = !bulk;
+    cashForm.elements.cash_received.checked = false;
+    updateCashTotal();
+  }
+  document.getElementById('new-cash').addEventListener('click', () => {
+    cashForm.reset(); cashForm.hidden = false; cashPlayers = []; cashTotal = 0; importing = false; importSequence++;
+    cashKey = crypto.randomUUID(); cashPreview.replaceChildren();
+    document.getElementById('cash-results').replaceChildren(); document.getElementById('cash-results').hidden = true;
+    document.getElementById('cash-inputs').disabled = false; document.getElementById('cash-notice').textContent = '';
+    switchCashMode(); cashDialog.showModal();
+  });
+  cashForm.addEventListener('change', event => {
+    if (event.target.name === 'entry_mode') switchCashMode();
+    if (event.target.name !== 'cash_received') cashForm.elements.cash_received.checked = false;
+    updateCashTotal();
+  });
+  document.getElementById('cash-file').addEventListener('change', async event => {
+    const file = event.target.files[0]; const current = ++importSequence; const session = csrf;
+    cashPlayers = []; cashTotal = 0; cashPreview.replaceChildren(); importing = false;
+    if (!file) { updateCashTotal(); return; }
+    if (file.size > 262144) { document.getElementById('cash-notice').textContent = 'CSV must be smaller than 256 KB.'; updateCashTotal(); return; }
+    importing = true; updateCashTotal(); document.getElementById('cash-notice').textContent = 'Checking list...';
+    try {
+      const response = await api('/api/admin/cash-preview', { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await file.text() });
+      const result = await response.json();
+      if (!csrf || csrf !== session || current !== importSequence) return;
+      cashPlayers = result.participants; cashTotal = result.total_paise;
+      for (const player of cashPlayers) {
+        const row = document.createElement('tr');
+        cell(row, player.name); cell(row, `${player.category.toUpperCase()} / ${player.shirt_size}`); cell(row, [player.phone, player.email].filter(Boolean).join(' / '));
+        cell(row, [player.area_name, player.post, player.taluk, player.district, player.pincode].join(', ')); cashPreview.append(row);
+      }
+      document.getElementById('cash-notice').textContent = '';
+    } catch (error) { if (csrf === session && current === importSequence) document.getElementById('cash-notice').textContent = error.message; }
+    finally { if (current === importSequence) { importing = false; updateCashTotal(); } }
+  });
+  async function download(response, filename, session) {
+    const blob = await response.blob();
+    if (!csrf || csrf !== session) return;
+    const url = URL.createObjectURL(blob); const link = document.createElement('a');
+    link.href = url; link.download = filename; document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  document.getElementById('cash-template').addEventListener('click', async () => {
+    const session = csrf;
+    try { await download(await api('/api/admin/cash-template.csv'), 'cash-participants-template.csv', session); }
+    catch (error) { if (csrf === session) document.getElementById('cash-notice').textContent = error.message; }
+  });
+  cashForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (cashSaving || importing || !cashForm.reportValidity()) return;
+    const players = cashForm.elements.entry_mode.value === 'csv' ? cashPlayers : [participantFrom(cashForm)];
+    if (!players.length) return;
+    const session = csrf;
+    const payload = { request_key: cashKey, group_name: cashForm.elements.group_name.value.trim(), receipt_reference: cashForm.elements.receipt_reference.value.trim(), cash_received: cashForm.elements.cash_received.checked, participants: players };
+    cashSaving = true; document.getElementById('cash-inputs').disabled = true; updateCashTotal();
+    document.getElementById('cash-notice').textContent = 'Saving cash registrations...';
+    try {
+      const response = await api('/api/admin/cash-registrations', { method: 'POST', body: JSON.stringify(payload) });
+      const result = await response.json();
+      if (!csrf || csrf !== session) return;
+      const results = document.getElementById('cash-results'); results.replaceChildren();
+      for (const player of result.participants) { const item = document.createElement('li'); item.textContent = `${player.registration_number} / ${player.name}`; results.append(item); }
+      results.hidden = false; cashForm.hidden = true;
+      document.getElementById('cash-notice').textContent = `${result.participants.length} players recorded as paid by cash. Total ${money(result.total_paise)}.`;
+      await load();
+    } catch (error) { if (csrf === session) document.getElementById('cash-notice').textContent = error.message; }
+    finally { cashSaving = false; document.getElementById('cash-inputs').disabled = false; updateCashTotal(); }
+  });
+  document.getElementById('close-cash').addEventListener('click', () => { if (!cashSaving) cashDialog.close(); });
+  cashDialog.addEventListener('cancel', event => { if (cashSaving) event.preventDefault(); });
+  document.getElementById('edit-participant').addEventListener('click', () => {
+    if (!selectedItem) return;
+    editForm.reset();
+    for (const field of participantFields) editForm.elements.namedItem(field).value = selectedItem[field] || '';
+    editForm.elements.category.disabled = true;
+    editForm.elements.email.required = selectedItem.source !== 'cash';
+    document.getElementById('edit-title').textContent = `Edit ${selectedItem.registration_number || 'participant'}`;
+    document.getElementById('edit-notice').textContent = ''; dialog.close(); editDialog.showModal();
+  });
+  editForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!selectedItem || !editForm.reportValidity()) return;
+    const current = selectedItem; const session = csrf; const button = editForm.querySelector('button[type="submit"]'); button.disabled = true;
+    try {
+      await api(`/api/admin/registrations/${current.id}`, { method: 'PATCH', body: JSON.stringify({ ...participantFrom(editForm), revision: current.revision }) });
+      if (!csrf || csrf !== session) return;
+      editDialog.close(); editForm.reset(); selectedItem = null; await load(); message('Participant updated.');
+    } catch (error) { if (csrf === session) document.getElementById('edit-notice').textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+  document.getElementById('close-edit').addEventListener('click', () => editDialog.close());
   exportButton.addEventListener('click', async () => {
     const session = csrf; exportButton.disabled = true; message('Preparing Excel export...');
     try {

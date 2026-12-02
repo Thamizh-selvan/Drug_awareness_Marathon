@@ -1,0 +1,147 @@
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+import os
+from pathlib import Path
+from secrets import token_hex, token_urlsafe
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from dotenv import dotenv_values
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+import pytest
+import razorpay
+from sqlalchemy import insert, select
+from sqlalchemy.engine import URL
+from sqlalchemy.schema import CreateSchema, DropSchema
+
+from demo.admin import PASSWORD_HASHER
+from demo.app import create_app
+from demo.database import database_engine, padded_number
+from demo.razorpay_payments import numbers
+from demo.test_admin import cash_payload
+from demo.test_razorpay import deliver, payment_event, register
+
+pytestmark = pytest.mark.skipif(os.getenv("RUN_POSTGRES_TESTS") != "1", reason="Opt-in local Docker PostgreSQL integration tests")
+
+
+@pytest.fixture
+def postgres_site():
+    settings = dotenv_values(Path(__file__).resolve().parents[1] / ".env.postgres")
+    url = URL.create("postgresql+psycopg", username=settings["POSTGRES_USER"], password=settings["POSTGRES_PASSWORD"], host="127.0.0.1", port=int(settings["POSTGRES_PORT"]), database=settings["POSTGRES_DB"])
+    administrator = database_engine(database_url=url)
+    schema = "test_" + uuid4().hex
+    with administrator.begin() as connection:
+        connection.execute(CreateSchema(schema))
+    isolated = url.set(query={"options": f"-csearch_path={schema}"})
+    engine = database_engine(database_url=isolated)
+    password = token_urlsafe(32)
+    secret = token_hex(32)
+    key_id = "rzp_test_" + token_hex(8)
+    gateway = Mock()
+    gateway.utility = razorpay.Client(auth=(key_id, token_hex(32))).utility
+    gateway.order.create.return_value = {"id": "order_" + token_hex(8), "amount": 25000, "currency": "INR"}
+    try:
+        with patch.dict("os.environ", {"ADMIN_PASSWORD_HASH": PASSWORD_HASHER.hash(password), "RENDER_EXTERNAL_HOSTNAME": "", "RAZORPAY_KEY_ID": key_id, "RAZORPAY_KEY_SECRET": token_hex(32), "RAZORPAY_WEBHOOK_SECRET": secret, "SMTP_HOST": "", "SMTP_FROM": ""}), patch("demo.razorpay_payments.razorpay.Client", return_value=gateway):
+            with TestClient(create_app(database_url=isolated), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as client:
+                session = client.post("/api/admin/login", json={"password": password})
+                assert session.status_code == 200
+                client.headers["X-Admin-CSRF"] = session.json()["csrf"]
+                client.get("/api/demo/config")
+                yield client, gateway, secret, engine
+    finally:
+        engine.dispose()
+        with administrator.begin() as connection:
+            connection.execute(DropSchema(schema, cascade=True))
+        administrator.dispose()
+
+
+def test_postgres_cash_online_payment_and_export(postgres_site):
+    client, _, secret, _ = postgres_site
+    assert client.get("/api/health").json()["database"] == "postgresql"
+    payload = cash_payload(50)
+    cash = client.post("/api/admin/cash-registrations", json=payload)
+    assert cash.status_code == 201, cash.text
+    assert cash.json()["participants"][0]["registration_number"] == "AK260001"
+    assert client.post("/api/admin/cash-registrations", json=payload).json() == cash.json()
+    order, _ = register(client)
+    assert order["registration_number"] == "AK260051"
+    assert deliver(client, secret, payment_event(order), "evt_postgres").status_code == 200
+    assert deliver(client, secret, payment_event(order), "evt_postgres").json()["status"] == "duplicate"
+    confirmed = client.get(f"/api/registrations/{order['id']}").json()
+    assert confirmed["status"] == "CONFIRMED" and confirmed["pdf_ready"]
+    assert client.get(f"/api/registrations/{order['id']}/bib.pdf").content.startswith(b"%PDF")
+    listed = client.get("/api/admin/registrations?query=AK260051").json()
+    assert listed["total"] == 1 and listed["items"][0]["bib"] == "TEST-000001"
+    corrected = {**payload["participants"][0], "name": "Corrected Postgres Runner", "revision": 1}
+    identifier = cash.json()["participants"][0]["id"]
+    assert client.patch(f"/api/admin/registrations/{identifier}", json=corrected).status_code == 200
+    assert client.patch(f"/api/admin/registrations/{identifier}", json=corrected).status_code == 409
+    exported = client.post("/api/admin/export")
+    assert exported.status_code == 200
+    workbook = load_workbook(BytesIO(exported.content))
+    assert workbook.active.max_row == 52
+    workbook.close()
+    assert client.post("/api/admin/logout").status_code == 204
+    assert client.get("/api/admin/registrations").status_code == 401
+
+
+def test_postgres_concurrency_and_large_number_format(postgres_site):
+    client, _, _, engine = postgres_site
+    payload = cash_payload()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda value: client.post("/api/admin/cash-registrations", json=value), [payload, payload]))
+    assert all(response.status_code == 201 for response in responses)
+    assert responses[0].json() == responses[1].json()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda value: client.post("/api/admin/cash-registrations", json=value), [cash_payload(), cash_payload()]))
+    assert {response.json()["participants"][0]["registration_number"] for response in responses} == {"AK260002", "AK260003"}
+    with engine.begin() as connection:
+        connection.execute(insert(numbers).values(id=12345, registration_id=str(uuid4())))
+        assert connection.scalar(select(padded_number(numbers.c.id, 4)).where(numbers.c.id == 12345)) == "12345"
+    simulator = client.post("/api/demo/registrations", json={"name": "Postgres Demo", "phone": "+919000090000", "category": "3k", "shirt_size": "28", "request_key": str(uuid4()), "demo_only": True})
+    assert simulator.status_code == 201
+    identifier = simulator.json()["id"]
+    assert client.post(f"/api/demo/registrations/{identifier}/payment", json={"outcome": "success"}).status_code == 200
+    rows = client.get("/api/admin/registrations?source=simulator").json()["items"]
+    assert rows[0]["bib"] == "DEMO-000001"
+    assert client.delete("/api/demo/registrations").status_code == 204
+
+
+def test_sqlite_copy_preserves_data_sequences_and_rejects_overwrite(postgres_site, tmp_path):
+    import importlib.util
+    from demo.razorpay_payments import entries, events, jobs
+    _, _, _, engine = postgres_site
+    specification = importlib.util.spec_from_file_location("local_postgres", Path(__file__).resolve().parents[1] / "scripts/local-postgres.py")
+    setup = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(setup)
+    source_path = tmp_path / "source.sqlite3"
+    with TestClient(create_app(source_path)):
+        pass
+    source = database_engine(source_path)
+    identifier = str(uuid4())
+    with source.begin() as connection:
+        connection.execute(insert(entries).values(id=identifier, owner_hash="private", request_key=str(uuid4()), name="Migration Fixture", email="runner@example.com", category="3k", shirt_size="28", amount_paise=25000, currency="INR", status="CONFIRMED", bib_number=1, created_at="2026-12-01T00:00:00Z"))
+        connection.execute(insert(numbers).values(id=123, registration_id=identifier))
+        connection.execute(insert(jobs).values(registration_id=identifier, pdf=b"%PDF-test\x00\xff", email_html="<p>Fixture</p>", email_state="disabled"))
+        connection.execute(insert(events), [{"id": event_id, "body_hash": "fixture", "event_type": "payment.captured", "outcome": "confirmed"} for event_id in ("evt_a", "evt_Z", "evt-A", "evt_A")])
+    source.dispose()
+    schema = "migration_" + uuid4().hex
+    with engine.begin() as connection:
+        connection.execute(CreateSchema(schema))
+    target_url = engine.url.set(query={"options": f"-csearch_path={schema}"})
+    target = database_engine(database_url=target_url)
+    try:
+        report = setup.copy_database(source_path, target_url, tmp_path / "backups")
+        assert Path(report["snapshot"]).is_file() and source_path.is_file()
+        assert report["tables"]["test_registrations"] == 1
+        assert setup.verify_copy(source_path, target_url) == report["tables"]
+        with pytest.raises(ValueError, match="not empty"):
+            setup.copy_database(source_path, target_url, tmp_path / "backups")
+        with target.begin() as connection:
+            assert connection.scalar(select(jobs.c.pdf)) == b"%PDF-test\x00\xff"
+            assert connection.execute(insert(numbers).values(registration_id=str(uuid4()))).inserted_primary_key[0] == 124
+    finally:
+        target.dispose()
+        with engine.begin() as connection:
+            connection.execute(DropSchema(schema, cascade=True))

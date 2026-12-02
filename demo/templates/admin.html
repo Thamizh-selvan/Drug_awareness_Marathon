@@ -1,4 +1,13 @@
 <!doctype html>
+{% macro participant_fields(prefix) %}
+  <label>Player name<input name="name" minlength="2" maxlength="120" required autocomplete="off"></label>
+  <label>Email<input name="email" type="email" maxlength="254" autocomplete="off"></label>
+  <label>Mobile number<input name="phone" type="tel" pattern="(\+91)?[6-9][0-9]{9}" maxlength="13" required autocomplete="off" title="10-digit Indian mobile number, optionally prefixed with +91"></label>
+  <label>Category<select name="category" required>{% for category in categories %}<option value="{{ category.id }}" data-amount="{{ category.fee_inr * 100 }}">{{ category.id|upper }} - INR {{ category.fee_inr }}</option>{% endfor %}</select></label>
+  <label>T-shirt size<select name="shirt_size" required><option value="">Select size</option>{% for size in sizes %}<option>{{ size }}</option>{% endfor %}</select></label>
+  {% for name, label in [('area_name', 'Area name'), ('post', 'Post'), ('taluk', 'Taluk'), ('district', 'District')] %}<label>{{ label }}<input name="{{ name }}" minlength="2" maxlength="120" required autocomplete="off"></label>{% endfor %}
+  <label>PIN code<input name="pincode" inputmode="numeric" pattern="[1-9][0-9]{5}" minlength="6" maxlength="6" required autocomplete="off"></label>
+{% endmacro %}
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -26,12 +35,12 @@
       </form>
     </section>
     <section id="workspace" hidden>
-      <div class="page-heading"><div><p class="eyebrow">TEST REGISTRATIONS</p><h1>Registrations</h1></div><button id="export" class="primary" type="button"><img src="/admin-download.svg" width="18" height="18" alt="">Export Excel</button></div>
+      <div class="page-heading"><div><p class="eyebrow">PARTICIPANTS</p><h1>Registrations</h1></div><div class="actions"><button id="new-cash" class="secondary" type="button">Cash registration</button><button id="export" class="primary" type="button"><img src="/admin-download.svg" width="18" height="18" alt="">Export Excel</button></div></div>
       <form id="filters" class="filters" role="search">
-        <label class="search-field">Search<input type="search" name="query" maxlength="120" placeholder="Name, phone, email, bib or ID" autocomplete="off"></label>
-        <label>Source<select name="source"><option value="all">All sources</option><option value="razorpay">Razorpay test</option><option value="simulator">Simulator</option></select></label>
+        <label class="search-field">Search<input type="search" name="query" maxlength="120" placeholder="Player, number, school or receipt" autocomplete="off"></label>
+        <label>Source<select name="source"><option value="all">All sources</option><option value="cash">Cash</option><option value="razorpay">Razorpay test</option><option value="simulator">Simulator</option></select></label>
         <label>Category<select name="category"><option value="all">All categories</option><option value="3k">3K</option><option value="7k">7K</option></select></label>
-        <label>Payment status<select name="status"><option value="all">All statuses</option><option value="PENDING">Pending</option><option value="CONFIRMED">Confirmed</option><option value="FAILED">Failed</option><option value="CREATING_ORDER">Creating order</option><option value="PARTIALLY_REFUNDED">Partially refunded</option><option value="REFUNDED">Refunded</option><option value="SUCCESS">Simulated success</option><option value="CANCELLED">Cancelled</option></select></label>
+        <label>Payment status<select name="status"><option value="all">All statuses</option><option value="PAID_CASH">Paid by cash</option><option value="PENDING">Pending</option><option value="CONFIRMED">Confirmed</option><option value="FAILED">Failed</option><option value="CREATING_ORDER">Creating order</option><option value="PARTIALLY_REFUNDED">Partially refunded</option><option value="REFUNDED">Refunded</option><option value="SUCCESS">Simulated success</option><option value="CANCELLED">Cancelled</option></select></label>
         <label>T-shirt<select name="shirt_size"><option value="">All sizes</option>{% for size in sizes %}<option>{{ size }}</option>{% endfor %}<optgroup label="Historical sizes"><option>XS</option><option>S</option><option>M</option><option>L</option><option>XL</option><option>XXL</option></optgroup></select></label>
         <button type="reset" class="secondary">Clear filters</button>
         <button id="refresh" type="submit" class="secondary">Refresh</button>
@@ -44,6 +53,20 @@
       <nav class="pagination" aria-label="Results pages"><button id="previous" class="secondary" type="button" disabled>Previous</button><span id="page-number"></span><button id="next" class="secondary" type="button" disabled>Next</button></nav>
     </section>
   </main>
-  <dialog id="registration-details" aria-labelledby="details-title"><div class="dialog-heading"><h2 id="details-title">Registration details</h2><button id="close-details" class="secondary" type="button">Close</button></div><dl id="detail-values"></dl></dialog>
+  <dialog id="registration-details" aria-labelledby="details-title"><div class="dialog-heading"><h2 id="details-title">Registration details</h2><button id="close-details" class="secondary" type="button">Close</button></div><dl id="detail-values"></dl><button id="edit-participant" class="primary" type="button">Edit participant</button></dialog>
+  <dialog id="edit-dialog" aria-labelledby="edit-title"><div class="dialog-heading"><h2 id="edit-title">Edit participant</h2><button id="close-edit" class="secondary" type="button">Close</button></div><p id="edit-notice" role="status"></p><form id="edit-form"><fieldset class="participant-fields">{{ participant_fields('edit') }}</fieldset><button class="primary" type="submit">Save changes</button></form></dialog>
+  <dialog id="cash-dialog" aria-labelledby="cash-title"><div class="dialog-heading"><h2 id="cash-title">Cash registration</h2><button id="close-cash" class="secondary" type="button">Close</button></div><p id="cash-notice" role="status"></p>
+    <form id="cash-form">
+      <fieldset id="cash-inputs">
+        <div class="participant-fields"><label>School / group<input name="group_name" minlength="2" maxlength="120" required autocomplete="off"></label><label>Cash receipt reference<input name="receipt_reference" minlength="2" maxlength="120" required autocomplete="off"></label></div>
+        <fieldset class="mode-select"><legend>Entry</legend><label><input type="radio" name="entry_mode" value="single" checked>Single player</label><label><input type="radio" name="entry_mode" value="csv">School list (CSV)</label></fieldset>
+        <fieldset id="cash-manual" class="participant-fields">{{ participant_fields('cash') }}</fieldset>
+        <div id="cash-import" hidden><div class="actions"><label>CSV file<input id="cash-file" type="file" accept=".csv,text/csv"></label><button id="cash-template" type="button" class="secondary"><img src="/admin-download.svg" width="18" height="18" alt="">CSV template</button></div><div class="table-region"><table class="cash-preview"><thead><tr><th>Player</th><th>Category / shirt</th><th>Contact</th><th>Address</th></tr></thead><tbody id="cash-preview"></tbody></table></div></div>
+        <p id="cash-total"></p><label class="cash-consent"><input type="checkbox" name="cash_received" required>Cash received in full</label>
+      </fieldset>
+      <button id="cash-save" type="submit" class="primary">Record paid cash</button>
+    </form>
+    <ol id="cash-results" hidden></ol>
+  </dialog>
 </body>
 </html>

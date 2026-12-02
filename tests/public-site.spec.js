@@ -76,9 +76,9 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: true, test_only: true, amount_paise: 25000, amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR' } }));
   await page.route('**/api/registrations', route => {
     submitted = route.request().postDataJSON();
-    return route.fulfill({ json: { id: identifier, status: 'PENDING', checkout: { order_id: 'order_browser_fixture', name: 'Test organiser', amount: 30000 } } });
+    return route.fulfill({ json: { id: identifier, registration_number: 'AK260001', status: 'PENDING', checkout: { order_id: 'order_browser_fixture', name: 'Test organiser', amount: 30000 } } });
   });
-  await page.route(`**/api/registrations/${identifier}`, route => route.fulfill({ json: { id: identifier, status: confirmed ? 'CONFIRMED' : 'PENDING', bib: confirmed ? 'TEST-000001' : null, pdf_ready: confirmed, email_status: 'disabled' } }));
+  await page.route(`**/api/registrations/${identifier}`, route => route.fulfill({ json: { id: identifier, registration_number: 'AK260001', status: confirmed ? 'CONFIRMED' : 'PENDING', bib: confirmed ? 'TEST-000001' : null, pdf_ready: confirmed, email_status: 'disabled' } }));
   await page.addInitScript(() => {
     window.Razorpay = class {
       constructor(options) { this.options = options; }
@@ -89,6 +89,7 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   await page.goto('/');
   await page.locator('[name="test-name"]').fill('Demo Browser Runner');
   await page.locator('[name="test-email"]').fill('runner@example.com');
+  for (const [field, value] of Object.entries({ area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' })) await page.locator(`[name="test-${field}"]`).fill(value);
   await expect(page.locator('[name="test-shirt"] option')).toHaveCount(13);
   await expect(page.locator('#test-amount')).toContainText('250.00');
   await page.locator('[name="test-category"]').selectOption('7k');
@@ -106,7 +107,8 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await page.locator('#test-pay').click();
-  expect(submitted).toMatchObject({ phone: '+919000090000', category: '7k', shirt_size: '50' });
+  expect(submitted).toMatchObject({ phone: '+919000090000', category: '7k', shirt_size: '50', area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' });
+  await expect(page.locator('#test-registration-number')).toHaveText('Registration number: AK260001');
   expect(submitted).not.toHaveProperty('amount_paise');
   await expect(page.locator('#test-payment-status')).toContainText('PENDING');
   await expect(page.locator('#test-confirmation')).toBeHidden();
@@ -135,6 +137,7 @@ test('Razorpay sandbox checkout smoke', async ({ page }) => {
     await page.locator('#test-new').click();
     await page.locator('[name="test-name"]').fill(`Smoke Test ${category.toUpperCase()}`);
     await page.locator('[name="test-email"]').fill('runner@example.com');
+    for (const [field, value] of Object.entries({ area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' })) await page.locator(`[name="test-${field}"]`).fill(value);
     await page.locator('[name="test-phone"]').fill('9000090000');
     await page.locator('[name="test-category"]').selectOption(category);
     await page.locator('[name="test-shirt"]').selectOption(size);

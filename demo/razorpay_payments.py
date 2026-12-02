@@ -11,18 +11,43 @@ import razorpay
 from sqlalchemy import Column, Integer, LargeBinary, MetaData, String, Table, UniqueConstraint, func, insert, select, update
 
 from demo.confirmations import confirmation_pdf, confirmation_email, send_email
+from demo.database import serialize_writes
 
 payment_metadata = MetaData()
+numbers = Table("participant_numbers", payment_metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("registration_id", String, unique=True, nullable=False),
+    sqlite_autoincrement=True,
+)
+
+
+def allocate_number(connection, identifier):
+    number = connection.scalar(select(numbers.c.id).where(numbers.c.registration_id == identifier))
+    if number is None:
+        number = connection.execute(insert(numbers).values(registration_id=identifier)).inserted_primary_key[0]
+    return f"AK26{number:04d}"
+
+
 entries = Table(
     "test_registrations", payment_metadata,
     Column("id", String, primary_key=True), Column("owner_hash", String, nullable=False),
     Column("request_key", String, nullable=False), Column("name", String, nullable=False),
     Column("email", String, nullable=False), Column("category", String, nullable=False),
     Column("phone", String, nullable=False, server_default=""),
+    Column("area_name", String, nullable=False, server_default=""),
+    Column("post", String, nullable=False, server_default=""),
+    Column("taluk", String, nullable=False, server_default=""),
+    Column("district", String, nullable=False, server_default=""),
+    Column("pincode", String, nullable=False, server_default=""),
     Column("shirt_size", String, nullable=False), Column("amount_paise", Integer, nullable=False),
     Column("currency", String, nullable=False), Column("order_id", String, unique=True),
     Column("payment_id", String, unique=True), Column("status", String, nullable=False),
     Column("bib_number", Integer, unique=True), Column("created_at", String, nullable=False),
+    Column("payment_method", String, nullable=False, server_default="razorpay"),
+    Column("group_name", String, nullable=False, server_default=""),
+    Column("receipt_reference", String, nullable=False, server_default=""),
+    Column("cash_batch_id", String, nullable=True),
+    Column("revision", Integer, nullable=False, server_default="1"),
     UniqueConstraint("owner_hash", "request_key"),
 )
 bibs = Table("test_bib_sequence", payment_metadata, Column("id", Integer, primary_key=True, autoincrement=True), Column("registration_id", String, unique=True, nullable=False))
@@ -32,13 +57,21 @@ jobs = Table("confirmation_jobs", payment_metadata, Column("registration_id", St
 logger = logging.getLogger("event.payments")
 
 
-class Registration(BaseModel):
+class ParticipantDetails(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
     phone: str = Field(pattern=r"^\+91[6-9][0-9]{9}$")
+    area_name: str = Field(min_length=2, max_length=120)
+    post: str = Field(min_length=2, max_length=120)
+    taluk: str = Field(min_length=2, max_length=120)
+    district: str = Field(min_length=2, max_length=120)
+    pincode: str = Field(pattern=r"^[1-9][0-9]{5}$")
     category: str
     shirt_size: str
+
+
+class Registration(ParticipantDetails):
     request_key: UUID
     test_only: bool
 
@@ -54,7 +87,10 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
         raise ValueError("Category fees must be between INR 1 and INR 10,000.")
 
     def public(entry):
+        with engine.connect() as connection:
+            number = connection.scalar(select(numbers.c.id).where(numbers.c.registration_id == entry["id"]))
         return {"id": entry["id"], "name": entry["name"], "category": entry["category"].upper(), "status": entry["status"], "test_only": True,
+                "registration_number": f"AK26{number:04d}" if number else None,
                 "bib": f"TEST-{entry['bib_number']:06d}" if entry["bib_number"] else None,
                 "amount_paise": entry["amount_paise"], "currency": entry["currency"]}
 
@@ -67,7 +103,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
     def fulfil(identifier):
         try:
             with engine.begin() as connection:
-                connection.exec_driver_sql("BEGIN IMMEDIATE")
+                serialize_writes(connection)
                 entry = connection.execute(select(entries).where(entries.c.id == identifier)).mappings().first()
                 job = connection.execute(select(jobs).where(jobs.c.registration_id == identifier)).mappings().first()
                 if not entry or entry["status"] != "CONFIRMED" or not job:
@@ -103,10 +139,10 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
         amount = amounts[payload.category]
         owner = owner_hash(request)
         with engine.begin() as connection:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            serialize_writes(connection)
             entry = connection.execute(select(entries).where(entries.c.owner_hash == owner, entries.c.request_key == str(payload.request_key))).mappings().first()
             if entry:
-                if any(entry[field] != str(getattr(payload, field)) for field in ("name", "email", "phone", "category", "shirt_size")):
+                if any(entry[field] != str(getattr(payload, field)) for field in ("name", "email", "phone", "area_name", "post", "taluk", "district", "pincode", "category", "shirt_size")):
                     raise HTTPException(409, "Request key already used with different details.")
                 if not entry["order_id"]:
                     raise HTTPException(409, "Order creation needs reconciliation. Do not retry payment; contact the organiser.")
@@ -114,8 +150,9 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
                 if connection.scalar(select(func.count()).select_from(entries)) >= 1000:
                     raise HTTPException(503, "Test registration limit reached.")
                 identifier = str(uuid4())
-                connection.execute(insert(entries).values(id=identifier, owner_hash=owner, request_key=str(payload.request_key), name=payload.name, email=str(payload.email), phone=payload.phone, category=payload.category, shirt_size=payload.shirt_size, amount_paise=amount, currency="INR", status="CREATING_ORDER", created_at=datetime.now(timezone.utc).isoformat()))
+                connection.execute(insert(entries).values(id=identifier, owner_hash=owner, request_key=str(payload.request_key), name=payload.name, email=str(payload.email), phone=payload.phone, area_name=payload.area_name, post=payload.post, taluk=payload.taluk, district=payload.district, pincode=payload.pincode, category=payload.category, shirt_size=payload.shirt_size, amount_paise=amount, currency="INR", status="CREATING_ORDER", created_at=datetime.now(timezone.utc).isoformat()))
                 entry = connection.execute(select(entries).where(entries.c.id == identifier)).mappings().one()
+                allocate_number(connection, identifier)
             entry = dict(entry)
         if not entry["order_id"]:
             try:
@@ -180,7 +217,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
         digest = sha256(raw).hexdigest()
         job_id = None
         with engine.begin() as connection:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            serialize_writes(connection)
             previous = connection.execute(select(events).where(events.c.id == event_id)).mappings().first()
             if previous:
                 if previous["body_hash"] != digest:
