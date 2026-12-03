@@ -262,6 +262,8 @@ V2 local mobile Lighthouse: **99 performance / 100 accessibility**, CLS **0**. T
 
 ## Live Payments
 
+Checkout highlights PhonePe, Google Pay and CRED in a preferred UPI-intent block, then UPI and the remaining default payment methods. It uses Razorpay's mobile-web shortcodes `phonepe`, `google_pay` and `cred`; this is CRED UPI, not a separate CRED Pay integration. Desktop web uses UPI QR instead of launching phone apps. Availability depends on the device/browser and enabled merchant methods; Razorpay's personalized recommendations may appear above custom blocks. Configuration tests use mocked Checkout and do not prove app launch or payment success on a real phone.
+
 The primary endpoint is `https://atturrunforhope.onrender.com/api/webhooks/razorpay`. Use a separate webhook in Razorpay **Live Mode**, subscribing to `payment.captured`, `payment.failed`, `order.paid`, and `refund.processed`. Configure automatic payment capture in Razorpay. The old preview and local test credentials are separate and must remain unchanged.
 
 - `RAZORPAY_MODE=test` is the default; only `rzp_test_` keys enable test checkout.

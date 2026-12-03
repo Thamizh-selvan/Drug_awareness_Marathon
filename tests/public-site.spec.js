@@ -143,7 +143,7 @@ test('Live checkout separates test history and confirms only from server state',
     localStorage.setItem('test-registration-id', 'old-test');
     localStorage.setItem('event-language', 'ta');
     window.Razorpay = class {
-      constructor(options) { this.options = options; window.checkoutLanguage = options.config.display.language; }
+      constructor(options) { this.options = options; window.checkoutLanguage = options.config.display.language; window.checkoutDisplay = options.config.display; }
       on() {}
       open() { this.options.handler({}); }
     };
@@ -165,6 +165,16 @@ test('Live checkout separates test history and confirms only from server state',
   expect(submitted).not.toHaveProperty('amount_paise');
   expect(oldTestRequested).toBe(false);
   expect(await page.evaluate(() => window.checkoutLanguage)).toBe('tam');
+  expect(await page.evaluate(() => window.checkoutDisplay)).toMatchObject({
+    blocks: { preferred_apps: {
+      name: 'PhonePe / Google Pay / CRED',
+      instruments: [
+        { method: 'upi', flows: ['intent'], apps: ['phonepe', 'google_pay', 'cred'] }
+      ]
+    } },
+    sequence: ['block.preferred_apps', 'upi'],
+    preferences: { show_default_blocks: true }
+  });
   state = 'CONFIRMED';
   await page.locator('#test-refresh').click();
   await expect(page.locator('#test-bib-number')).toHaveText('AK 260009');

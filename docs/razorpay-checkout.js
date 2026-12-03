@@ -116,8 +116,20 @@
       showNumber(order.registration_number);
       if (['CONFIRMED', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(order.status)) { await checkStatus(); return; }
       status.textContent = livePage ? 'Payment pending. Your registration is confirmed only after payment verification.' : 'Pending test payment. Confirmation requires a verified server webhook.';
+      const display = order.checkout.config?.display || {};
       const checkout = new window.Razorpay({ ...order.checkout,
-        config: { ...order.checkout.config, display: { ...order.checkout.config?.display, language: window.siteI18n.language === 'ta' ? 'tam' : 'en' } },
+        config: { ...order.checkout.config, display: {
+          ...display,
+          language: window.siteI18n.language === 'ta' ? 'tam' : 'en',
+          blocks: { ...display.blocks, preferred_apps: {
+            name: 'PhonePe / Google Pay / CRED',
+            instruments: [
+              { method: 'upi', flows: ['intent'], apps: ['phonepe', 'google_pay', 'cred'] }
+            ]
+          } },
+          sequence: [...new Set(['block.preferred_apps', 'upi', ...(display.sequence || [])])],
+          preferences: { ...display.preferences, show_default_blocks: true }
+        } },
         handler: () => { attempts = 0; checkStatus(); }, modal: { ondismiss: () => { attempts = 0; checkStatus(); } }, theme: { color: '#133c33' }
       });
       checkout.on('payment.failed', () => { status.textContent = livePage ? 'Payment failed. No bib is issued until payment is confirmed.' : 'Test payment failed. No bib is issued until a payment is captured.'; });
