@@ -55,7 +55,9 @@
       throw new Error('The server could not be reached. Check your connection and retry.');
     }
     const data = await response.json();
-    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : (livePage ? 'Check the participant details and consent.' : 'Check the test details and consent.'));
+    if (!response.ok) throw Object.assign(new Error(typeof data.detail === 'string' ? data.detail : data.detail?.message || (livePage ? 'Check the participant details and consent.' : 'Check the test details and consent.')), {
+      code: data.detail?.code, registrationId: data.detail?.registration_id
+    });
     return data;
   }
   function loadCheckout() {
@@ -96,11 +98,12 @@
     event.preventDefault();
     if (!ready || !form.reportValidity()) return;
     submit.disabled = true; confirmation.hidden = true;
+    clearTimeout(timer); statusRequest++;
     document.getElementById('test-new').disabled = true;
     localStorage.setItem(`${storagePrefix}-request-key`, requestKey);
     try {
       await loadCheckout();
-      const order = await api('/api/registrations', { method: 'POST', body: JSON.stringify({
+      const body = JSON.stringify({
         name: form.elements.namedItem('test-name').value.trim(), email: form.elements.namedItem('test-email').value.trim(),
         phone: '+91' + form.elements.namedItem('test-phone').value.trim(),
         tshirt_name: form.elements.namedItem('test-tshirt_name').value,
@@ -111,7 +114,17 @@
         ...Object.fromEntries(['area_name', 'post', 'taluk', 'district', 'pincode'].map(field => [field, form.elements.namedItem(`test-${field}`).value.trim()])),
         category: form.elements.namedItem('test-category').value, shirt_size: form.elements.namedItem('test-shirt').value,
         request_key: requestKey, test_only: paymentConfig.test_only !== false
-      }) });
+      });
+      let order;
+      try {
+        order = await api('/api/registrations', { method: 'POST', body });
+      } catch (error) {
+        if (error.code !== 'registration_details_changed' || !error.registrationId) throw error;
+        registrationId = error.registrationId;
+        localStorage.setItem(`${storagePrefix}-registration-id`, registrationId);
+        refresh.hidden = false;
+        order = await api(`/api/registrations/${encodeURIComponent(registrationId)}`, { method: 'PATCH', body });
+      }
       registrationId = order.id; localStorage.setItem(`${storagePrefix}-registration-id`, registrationId);
       showNumber(order.registration_number);
       if (['CONFIRMED', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(order.status)) { await checkStatus(); return; }

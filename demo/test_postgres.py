@@ -57,15 +57,22 @@ def postgres_site():
 
 
 def test_postgres_cash_online_payment_and_export(postgres_site):
-    client, _, secret, _ = postgres_site
+    client, gateway, secret, _ = postgres_site
     assert client.get("/api/health").json()["database"] == "postgresql"
     payload = cash_payload(50)
     cash = client.post("/api/admin/cash-registrations", json=payload)
     assert cash.status_code == 201, cash.text
     assert cash.json()["participants"][0]["registration_number"] == "AK 260001"
     assert client.post("/api/admin/cash-registrations", json=payload).json() == cash.json()
-    order, _ = register(client)
+    order, online_payload = register(client)
     assert order["registration_number"] == "AK 260053"
+    corrected_online = {**online_payload, "phone": "+919000090001", "tshirt_name": "  Corrected Runner  "}
+    correction = client.patch(f"/api/registrations/{order['id']}", json=corrected_online)
+    assert correction.status_code == 200
+    assert correction.json()["registration_number"] == order["registration_number"]
+    assert correction.json()["checkout"]["order_id"] == order["checkout"]["order_id"]
+    assert client.post("/api/registrations", json=corrected_online).json()["id"] == order["id"]
+    assert gateway.order.create.call_count == 1
     assert deliver(client, secret, payment_event(order), "evt_postgres").status_code == 200
     assert deliver(client, secret, payment_event(order), "evt_postgres").json()["status"] == "duplicate"
     confirmed = client.get(f"/api/registrations/{order['id']}").json()
@@ -84,6 +91,27 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     workbook.close()
     assert client.post("/api/admin/logout").status_code == 204
     assert client.get("/api/admin/registrations").status_code == 401
+
+
+def test_postgres_correction_and_capture_keep_one_registration(postgres_site):
+    client, gateway, secret, engine = postgres_site
+    order, payload = register(client)
+    corrected = {**payload, "phone": "+919000090001"}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        correction = pool.submit(client.patch, f"/api/registrations/{order['id']}", json=corrected)
+        capture = pool.submit(deliver, client, secret, payment_event(order))
+        assert capture.result().json()["outcome"] == "confirmed"
+        response = correction.result()
+    assert response.status_code in {200, 409}
+    if response.status_code == 200:
+        assert response.json()["checkout"]["order_id"] == order["checkout"]["order_id"]
+    confirmed = client.get(f"/api/registrations/{order['id']}").json()
+    assert confirmed["status"] == "CONFIRMED"
+    assert confirmed["registration_number"] == order["registration_number"]
+    assert client.patch(f"/api/registrations/{order['id']}", json={**payload, "name": "After capture"}).status_code == 409
+    assert gateway.order.create.call_count == 1
+    with engine.connect() as connection:
+        assert len(connection.execute(select(numbers)).all()) == 1
 
 
 def test_postgres_concurrency_and_large_number_format(postgres_site):

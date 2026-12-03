@@ -207,11 +207,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
     @application.post("/api/registrations", status_code=201)
     @limiter.shared_limit("60/minute", scope="demo-writes")
     def register(payload: Registration, request: Request):
-        if not enabled:
-            raise HTTPException(503, "Razorpay test checkout is not configured." if payment_mode == "test" else "Online registration is currently unavailable.")
-        if payload.test_only != (payment_mode == "test") or payload.category not in config["routes"] or payload.shirt_size not in config["registration"]["tshirt_sizes"]:
-            raise HTTPException(422, "Check the payment mode, category, size and consent.")
-        validate_eligibility(payload, config)
+        validate_submission(payload)
         amount = amounts[payload.category]
         owner = owner_hash(request)
         with engine.begin() as connection:
@@ -221,7 +217,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
                 if entry["payment_mode"] != payment_mode:
                     raise HTTPException(409, "This request belongs to a different payment mode. Start a new registration.")
                 if any(entry[field] != value for field, value in payload.model_dump(mode="json", exclude={"request_key", "test_only"}).items()):
-                    raise HTTPException(409, "Request key already used with different details.")
+                    raise HTTPException(409, {"code": "registration_details_changed", "message": "Request key already used with different details.", "registration_id": entry["id"]})
                 if not entry["order_id"]:
                     raise HTTPException(409, "Order creation needs reconciliation. Do not retry payment; contact the organiser.")
             else:
@@ -243,6 +239,38 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
             except Exception:
                 logger.error("order outcome=reconciliation_required")
                 raise HTTPException(502, "Order creation could not be confirmed. Contact the organiser before retrying.") from None
+        return checkout_response(entry)
+
+    def validate_submission(payload):
+        if not enabled:
+            raise HTTPException(503, "Razorpay test checkout is not configured." if payment_mode == "test" else "Online registration is currently unavailable.")
+        if payload.test_only != (payment_mode == "test") or payload.category not in config["routes"] or payload.shirt_size not in config["registration"]["tshirt_sizes"]:
+            raise HTTPException(422, "Check the payment mode, category, size and consent.")
+        validate_eligibility(payload, config)
+
+    @application.patch("/api/registrations/{identifier}")
+    @limiter.shared_limit("60/minute", scope="demo-writes")
+    def correct_registration(identifier: UUID, payload: Registration, request: Request):
+        validate_submission(payload)
+        details = payload.model_dump(mode="json", exclude={"request_key", "test_only"})
+        with engine.begin() as connection:
+            serialize_writes(connection)
+            entry = owned(connection, identifier, request)
+            if entry["payment_mode"] != payment_mode or entry["request_key"] != str(payload.request_key):
+                raise HTTPException(409, "This request does not match the existing registration.")
+            if not entry["order_id"]:
+                raise HTTPException(409, "Order creation needs reconciliation. Do not retry payment; contact the organiser.")
+            if any(entry[field] != value for field, value in details.items()):
+                if entry["status"] not in {"PENDING", "FAILED"} or entry["payment_id"] or entry["bib_number"]:
+                    raise HTTPException(409, "This registration already has a payment. Refresh its status and contact the organiser to correct details. Do not pay again.")
+                if entry["category"] != payload.category or entry["amount_paise"] != amounts[payload.category]:
+                    raise HTTPException(409, "An existing payment order cannot change category or fee. Contact the organiser before starting another registration.")
+                changes = {**details, "policy_version": POLICY_VERSION, "policy_accepted_at": datetime.now(timezone.utc).isoformat()}
+                connection.execute(update(entries).where(entries.c.id == entry["id"]).values(**changes))
+                entry.update(changes)
+        return checkout_response(entry)
+
+    def checkout_response(entry):
         return {**public(entry), "checkout": {"key": key_id, "order_id": entry["order_id"], "amount": entry["amount_paise"], "currency": entry["currency"], "name": config["organiser"]["name_en"], "description": f"{config['event']['name_en']} - {entry['category'].upper()}", "image": origin + config["organiser"]["logo"], "prefill": {"name": entry["name"], "email": entry["email"], "contact": entry["phone"]}}}
 
     @application.get("/api/registrations/{identifier}")

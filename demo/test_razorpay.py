@@ -138,6 +138,7 @@ def test_live_pause_blocks_new_orders_but_accepts_webhooks(payment_site):
         with TestClient(create_app(database), headers={"X-Demo-Request": "1"}) as paused:
             assert paused.get("/api/payments/config").json()["enabled"] is False
             assert paused.post("/api/registrations", json=payload).status_code == 503
+            assert paused.patch(f"/api/registrations/{order['id']}", json=payload).status_code == 503
             assert deliver(paused, secret, payment_event(order)).json()["outcome"] == "confirmed"
     assert client.get(f"/api/registrations/{order['id']}").json()["bib"] == "AK 260001"
 
@@ -167,6 +168,65 @@ def test_orders_are_server_owned_and_idempotent(payment_site):
     assert "rzp_test_" not in client.get("/api/event").text
     assert "rzp_test_" not in client.get("/api/payments/config").text
     assert client.get("/.env").status_code == 404
+
+
+@pytest.mark.parametrize("payment_site", ["test", "live"], indirect=True)
+@pytest.mark.parametrize("failed_attempt", [False, True])
+def test_pending_details_can_be_corrected_without_a_new_order(payment_site, failed_attempt):
+    client, gateway, secret, _, database = payment_site
+    order, payload = register(client)
+    if failed_attempt:
+        assert deliver(client, secret, payment_event(order, "payment.failed")).json()["outcome"] == "failed"
+    corrected = {**payload, "phone": "+919000090001", "email": "corrected@example.com", "tshirt_name": "  Corrected Name  ", "area_name": "Corrected area"}
+    conflict = client.post("/api/registrations", json=corrected)
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "registration_details_changed"
+    assert conflict.json()["detail"]["registration_id"] == order["id"]
+    assert client.patch(f"/api/registrations/{order['id']}", json={**corrected, "pincode": "012345"}).status_code == 422
+    assert client.patch(f"/api/registrations/{order['id']}", json={**corrected, "test_only": not corrected["test_only"]}).status_code == 422
+    assert client.patch(f"/api/registrations/{order['id']}", json=corrected, headers={"Origin": "https://untrusted.example"}).status_code == 403
+    response = client.patch(f"/api/registrations/{order['id']}", json=corrected)
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] == order["id"]
+    assert response.json()["registration_number"] == order["registration_number"]
+    assert response.json()["checkout"]["order_id"] == order["checkout"]["order_id"]
+    assert response.json()["checkout"]["prefill"]["contact"] == corrected["phone"]
+    assert client.post("/api/registrations", json=corrected).json()["id"] == order["id"]
+    assert gateway.order.create.call_count == 1
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        stored = connection.execute(select(entries).where(entries.c.id == order["id"])).mappings().one()
+        assert stored["tshirt_name"] == "  Corrected Name  "
+        assert stored["area_name"] == corrected["area_name"]
+    engine.dispose()
+    assert client.patch(f"/api/registrations/{order['id']}", json={**corrected, "category": "7k"}).status_code == 409
+    assert client.patch(f"/api/registrations/{order['id']}", json={**corrected, "request_key": str(uuid4())}).status_code == 409
+    assert deliver(client, secret, payment_event(order)).json()["outcome"] == "confirmed"
+    assert client.patch(f"/api/registrations/{order['id']}", json={**corrected, "name": "Changed after payment"}).status_code == 409
+    assert gateway.order.create.call_count == 1
+    client.cookies.clear()
+    client.get("/api/demo/config")
+    assert client.patch(f"/api/registrations/{order['id']}", json=corrected).status_code == 404
+
+
+@pytest.mark.parametrize(("state", "missing_order", "payment_id"), [
+    ("PENDING", True, None), ("CREATING_ORDER", False, None),
+    ("CONFIRMED", False, None), ("REFUNDED", False, None),
+    ("PARTIALLY_REFUNDED", False, None), ("PENDING", False, "pay_late_fixture"),
+])
+def test_correction_rejects_unsafe_payment_states(payment_site, state, missing_order, payment_id):
+    client, gateway, _, _, database = payment_site
+    order, payload = register(client)
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        connection.execute(entries.update().where(entries.c.id == order["id"]).values(status=state, payment_id=payment_id, order_id=None if missing_order else order["checkout"]["order_id"]))
+    response = client.patch(f"/api/registrations/{order['id']}", json={**payload, "name": "Unsafe correction"})
+    assert response.status_code == 409
+    with engine.connect() as connection:
+        assert connection.scalar(select(entries.c.name).where(entries.c.id == order["id"])) == payload["name"]
+        assert connection.scalar(select(func.count()).select_from(entries)) == 1
+    engine.dispose()
+    assert gateway.order.create.call_count == 1
 
 
 def test_address_is_required_stored_and_bound_to_request(payment_site):

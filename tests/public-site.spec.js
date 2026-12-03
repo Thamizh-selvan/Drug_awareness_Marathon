@@ -194,6 +194,70 @@ test('Live checkout separates test history and confirms only from server state',
   await expect(page.locator('#test-payment-status')).toHaveText('REFUNDED / PAYMENT');
 });
 
+for (const mode of ['test', 'live']) for (const failure of ['gateway', 'network', 'validation']) test(`Checkout corrects details after ${failure} error in ${mode} mode without a second order`, async ({ page }) => {
+  if (mode === 'live') await useLivePages(page);
+  const identifier = '00000000-0000-4000-8000-000000000003';
+  const submitted = [];
+  let corrected;
+  const order = { id: identifier, registration_number: 'AK 260005', status: 'PENDING', checkout: { order_id: 'order_correction_fixture', amount: 25000 } };
+  await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: true, test_only: mode !== 'live', mode, amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR' } }));
+  await page.route('**/api/registrations', route => {
+    submitted.push(route.request().postDataJSON());
+    if (submitted.length === 1 && failure === 'network') return route.abort('failed');
+    if (submitted.length === 1 && failure === 'validation') return route.fulfill({ status: 422, json: { detail: 'Check the participant details and consent.' } });
+    return submitted.length === 1 || failure === 'validation' ? route.fulfill({ status: 201, json: order }) : route.fulfill({ status: 409, json: { detail: {
+      code: 'registration_details_changed', message: 'Request key already used with different details.', registration_id: identifier
+    } } });
+  });
+  await page.route(`**/api/registrations/${identifier}`, route => {
+    if (route.request().method() === 'PATCH') {
+      corrected = route.request().postDataJSON();
+      return route.fulfill({ json: { ...order, checkout: { ...order.checkout, prefill: { contact: corrected.phone } } } });
+    }
+    return route.fulfill({ json: order });
+  });
+  await page.addInitScript(failure => {
+    window.checkoutAttempts = [];
+    window.Razorpay = class {
+      constructor(options) { this.options = options; }
+      on() {}
+      open() {
+        window.checkoutAttempts.push(this.options);
+        if (failure === 'gateway' && window.checkoutAttempts.length === 1) throw new Error('Correct the phone number.');
+      }
+    };
+  }, failure);
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  for (const [field, value] of Object.entries({ name: 'Correction Test', email: 'runner@example.com', phone: '9000090000', area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' })) await page.locator(`[name="test-${field}"]`).fill(value);
+  await fillParticipantRules(page);
+  await page.locator('[name="test-shirt"]').selectOption('36');
+  await page.locator('#test-pay').click();
+  await expect(page.locator('#test-payment-status')).toHaveText(failure === 'gateway' ? 'Correct the phone number.' : failure === 'network' ? 'The server could not be reached. Check your connection and retry.' : 'Check the participant details and consent.');
+  await page.locator('[name="test-phone"]').fill('9000090001');
+  await page.locator('#test-pay').click();
+  await expect.poll(() => page.evaluate(() => window.checkoutAttempts.length)).toBe(failure === 'gateway' ? 2 : 1);
+  expect(submitted).toHaveLength(2);
+  expect(submitted[1].request_key).toBe(submitted[0].request_key);
+  expect(submitted[1].test_only).toBe(mode !== 'live');
+  expect(corrected).toEqual(failure === 'validation' ? undefined : submitted[1]);
+  expect(await page.evaluate(() => window.checkoutAttempts.map(options => options.order_id))).toEqual(failure === 'gateway' ? ['order_correction_fixture', 'order_correction_fixture'] : ['order_correction_fixture']);
+  if (failure !== 'validation') expect(await page.evaluate(() => window.checkoutAttempts.at(-1).prefill.contact)).toBe('+919000090001');
+  await expect(page.locator('#test-registration-number')).toHaveText('Registration number: AK 260005');
+  await expect(page.locator('[name="test-tshirt_name"]')).toHaveValue('  Tamil Runner  ');
+  await expect(page.locator('#test-payment-status')).not.toContainText('Request key already used');
+  if (mode === 'live' && failure === 'gateway') {
+    const warning = 'This registration already has a payment. Refresh its status and contact the organiser to correct details. Do not pay again.';
+    await page.route(`**/api/registrations/${identifier}`, route => route.fulfill({ status: 409, json: { detail: warning } }));
+    await page.locator('[name="test-phone"]').fill('9000090002');
+    await page.locator('#test-pay').click();
+    await expect(page.locator('#test-payment-status')).toHaveText(warning);
+    expect(await page.evaluate(() => window.checkoutAttempts.length)).toBe(2);
+    await expect(page.locator('#test-refresh')).toBeVisible();
+    await page.locator('#language-toggle').click();
+    await expect(page.locator('#test-payment-status')).toContainText('மீண்டும் கட்டணம் செலுத்த வேண்டாம்.');
+  }
+});
+
 test('Tamil checkout translates validation and payment states without altering submitted data', async ({ page }) => {
   const identifier = '00000000-0000-4000-8000-000000000002';
   let submitted;
