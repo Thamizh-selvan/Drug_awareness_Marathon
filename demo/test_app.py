@@ -190,7 +190,7 @@ class CheckoutTests(unittest.TestCase):
         for expected in ("all ages", "under 15", "aged 15 and above", "over 60", "participants with disabilities", "two separate eligibility groups", "T-shirt colours", "7:00 AM IST", "Sundaram Hospital", "non-refundable", "duplicate or erroneous", "No cash amount", "no overall participant limit", "physical original or a digital copy", "Aadhaar", "WhatsApp"):
             self.assertIn(expected, rules)
         self.assertIn('data-start="2026-12-27T07:00:00+05:30"', rules)
-        self.assertIn('id="bib-number">AK00000', rules)
+        self.assertIn('id="bib-number">AK 260000', rules)
         self.assertNotIn("Govt. Higher Secondary School Ground", rules)
         home = self.client.get("/").text
         for amount in ("5,000", "3,500", "2,000", "7,000", "3,000"):

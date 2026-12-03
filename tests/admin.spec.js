@@ -83,7 +83,7 @@ test('admin records single and school cash entries and edits player details', as
       const payload = request.postDataJSON(); requests.push(payload);
       const added = payload.participants.map(participant => {
         const index = records.length + 1;
-        const record = { ...participant, policy_version: '2026-12-02-r2', id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, registration_number: `AK${String(index).padStart(5, '0')}`, revision: 1, group_name: payload.group_name, receipt_reference: payload.receipt_reference, source: 'cash', amount_paise: 25000, currency: 'INR', status: 'PAID_CASH', bib: null, created_at: '2026-12-01T00:00:00Z', refunded_paise: 0, email_status: 'not_applicable', pdf_ready: false };
+        const record = { ...participant, policy_version: '2026-12-02-r2', id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, registration_number: `AK 26${String(index).padStart(4, '0')}`, revision: 1, group_name: payload.group_name, receipt_reference: payload.receipt_reference, source: 'cash', amount_paise: 25000, currency: 'INR', status: 'PAID_CASH', bib: null, created_at: '2026-12-01T00:00:00Z', refunded_paise: 0, email_status: 'not_applicable', pdf_ready: false };
         records.push(record); return record;
       });
       return route.fulfill({ status: 201, json: { participants: added, total_paise: added.length * 25000, status: 'PAID_CASH' } });
@@ -118,7 +118,7 @@ test('admin records single and school cash entries and edits player details', as
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await page.locator('#cash-save').click();
-  await expect(page.locator('#cash-results')).toContainText('AK00001');
+  await expect(page.locator('#cash-results')).toContainText('AK 260001');
   expect(requests[0]).toMatchObject({ cash_received: true, participants: [player] });
   await page.locator('#close-cash').click();
   await expect(page.locator('#registration-rows')).toContainText('PAID BY CASH');
@@ -130,7 +130,7 @@ test('admin records single and school cash entries and edits player details', as
   await expect(page.locator('#edit-form [name="tshirt_name"]')).toHaveValue(player.tshirt_name);
   await page.locator('#edit-form button[type="submit"]').click();
   await expect(page.locator('#registration-rows')).toContainText('Corrected Cash Runner');
-  await expect(page.locator('#registration-rows')).toContainText('AK00001');
+  await expect(page.locator('#registration-rows')).toContainText('AK 260001');
   await page.locator('#new-cash').click();
   await page.locator('#cash-form [name="group_name"]').fill('School Two');
   await page.locator('#cash-form [name="receipt_reference"]').fill('RECEIPT-002');

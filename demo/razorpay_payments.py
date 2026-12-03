@@ -36,8 +36,8 @@ def allocate_number(connection, identifier, *, legacy=False):
         return code
     while True:
         number = connection.execute(insert(numbers).values(registration_id=identifier)).inserted_primary_key[0]
-        code = f"AK26{number:04d}" if legacy else f"AK{number:05d}"
-        if not connection.scalar(select(numbers.c.id).where(numbers.c.code == code)):
+        code = f"AK26{number:04d}" if legacy else f"AK 26{number:04d}"
+        if not connection.scalar(select(numbers.c.id).where(func.replace(numbers.c.code, " ", "") == code.replace(" ", ""))):
             connection.execute(update(numbers).where(numbers.c.id == number).values(code=code))
             return code
         connection.execute(delete(numbers).where(numbers.c.id == number))

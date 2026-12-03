@@ -105,12 +105,13 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
             for column_name, definition in (("payment_method", "VARCHAR NOT NULL DEFAULT 'razorpay'"), ("cash_batch_id", "VARCHAR"), ("revision", "INTEGER NOT NULL DEFAULT 1")):
                 if column_name not in existing_columns:
                     connection.exec_driver_sql(f"ALTER TABLE test_registrations ADD COLUMN {column_name} {definition}")
-            from demo.razorpay_payments import allocate_number, entries, numbers, number_code_index
+            from demo.razorpay_payments import allocate_number, entries, numbers
             if "code" not in {column["name"] for column in inspect(connection).get_columns("participant_numbers")}:
                 connection.exec_driver_sql("ALTER TABLE participant_numbers ADD COLUMN code VARCHAR")
             for existing in connection.execute(select(numbers).where(numbers.c.code.is_(None))).mappings().all():
                 connection.execute(update(numbers).where(numbers.c.id == existing["id"]).values(code=f"AK26{existing['id']:04d}"))
-            number_code_index.create(connection, checkfirst=True)
+            connection.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS participant_number_code_unique ON participant_numbers (code)")
+            connection.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS participant_number_normalized_unique ON participant_numbers (replace(code, ' ', ''))")
             previous = connection.execute(select(entries.c.id).outerjoin(numbers, numbers.c.registration_id == entries.c.id).where(numbers.c.id.is_(None)).order_by(entries.c.created_at, entries.c.id)).scalars().all()
             for identifier in previous:
                 allocate_number(connection, identifier, legacy=True)

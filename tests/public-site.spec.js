@@ -60,7 +60,7 @@ test('capture branded views and check both routes at mobile and desktop sizes', 
     const directory = `artifacts/v2/${width}`;
     await mkdir(directory, { recursive: true });
     await page.goto('/');
-    await expect(page.locator('#bib-number')).toHaveText('AK00000');
+    await expect(page.locator('#bib-number')).toHaveText('AK 260000');
     expect(await page.locator('#bib-number').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     for (const [name, selector] of [['header', 'body > .shell > header'], ['hero', '#start'], ['footer', 'body > .shell > footer']]) {
       await page.locator(selector).screenshot({ path: `${directory}/${name}.png` });
@@ -103,9 +103,9 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: true, test_only: true, amount_paise: 25000, amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR' } }));
   await page.route('**/api/registrations', route => {
     submitted = route.request().postDataJSON();
-    return route.fulfill({ json: { id: identifier, registration_number: 'AK00001', status: 'PENDING', checkout: { order_id: 'order_browser_fixture', name: 'Test organiser', amount: 30000 } } });
+    return route.fulfill({ json: { id: identifier, registration_number: 'AK 260001', status: 'PENDING', checkout: { order_id: 'order_browser_fixture', name: 'Test organiser', amount: 30000 } } });
   });
-  await page.route(`**/api/registrations/${identifier}`, route => route.fulfill({ json: { id: identifier, registration_number: 'AK00001', status: confirmed ? 'CONFIRMED' : 'PENDING', bib: confirmed ? 'TEST-000001' : null, pdf_ready: confirmed, email_status: 'disabled' } }));
+  await page.route(`**/api/registrations/${identifier}`, route => route.fulfill({ json: { id: identifier, registration_number: 'AK 260001', status: confirmed ? 'CONFIRMED' : 'PENDING', bib: confirmed ? 'TEST-000001' : null, pdf_ready: confirmed, email_status: 'disabled' } }));
   await page.addInitScript(() => {
     window.Razorpay = class {
       constructor(options) { this.options = options; }
@@ -158,7 +158,7 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   expect(submitted).toMatchObject({ phone: '+919000090000', category: '7k', shirt_size: '50', area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' });
   expect(submitted).toMatchObject({ tshirt_name: '  Tamil Runner  ', date_of_birth: '2000-01-01', prize_division: 'girls', rules_acknowledged: true, no_refund_acknowledged: true, instagram_confirmed: true, whatsapp_confirmed: true, guardian_consent: false });
   expect(Object.keys(submitted).some(field => field.includes('aadhaar'))).toBe(false);
-  await expect(page.locator('#test-registration-number')).toHaveText('Registration number: AK00001');
+  await expect(page.locator('#test-registration-number')).toHaveText('Registration number: AK 260001');
   expect(submitted).not.toHaveProperty('amount_paise');
   await expect(page.locator('#test-payment-status')).toContainText('PENDING');
   await expect(page.locator('#test-confirmation')).toBeHidden();

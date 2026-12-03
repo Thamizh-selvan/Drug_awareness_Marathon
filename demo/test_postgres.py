@@ -62,16 +62,16 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     payload = cash_payload(50)
     cash = client.post("/api/admin/cash-registrations", json=payload)
     assert cash.status_code == 201, cash.text
-    assert cash.json()["participants"][0]["registration_number"] == "AK00001"
+    assert cash.json()["participants"][0]["registration_number"] == "AK 260001"
     assert client.post("/api/admin/cash-registrations", json=payload).json() == cash.json()
     order, _ = register(client)
-    assert order["registration_number"] == "AK00051"
+    assert order["registration_number"] == "AK 260051"
     assert deliver(client, secret, payment_event(order), "evt_postgres").status_code == 200
     assert deliver(client, secret, payment_event(order), "evt_postgres").json()["status"] == "duplicate"
     confirmed = client.get(f"/api/registrations/{order['id']}").json()
     assert confirmed["status"] == "CONFIRMED" and confirmed["pdf_ready"]
     assert client.get(f"/api/registrations/{order['id']}/bib.pdf").content.startswith(b"%PDF")
-    listed = client.get("/api/admin/registrations?query=AK00051").json()
+    listed = client.get("/api/admin/registrations", params={"query": "AK 260051"}).json()
     assert listed["total"] == 1 and listed["items"][0]["bib"] == "TEST-000001"
     corrected = {**payload["participants"][0], "name": "Corrected Postgres Runner", "revision": 1}
     identifier = cash.json()["participants"][0]["id"]
@@ -95,7 +95,7 @@ def test_postgres_concurrency_and_large_number_format(postgres_site):
     assert responses[0].json() == responses[1].json()
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(lambda value: client.post("/api/admin/cash-registrations", json=value), [cash_payload(), cash_payload()]))
-    assert {response.json()["participants"][0]["registration_number"] for response in responses} == {"AK00002", "AK00003"}
+    assert {response.json()["participants"][0]["registration_number"] for response in responses} == {"AK 260002", "AK 260003"}
     with engine.begin() as connection:
         connection.execute(insert(numbers).values(id=12345, registration_id=str(uuid4())))
         assert connection.scalar(select(padded_number(numbers.c.id, 4)).where(numbers.c.id == 12345)) == "12345"
@@ -106,6 +106,29 @@ def test_postgres_concurrency_and_large_number_format(postgres_site):
     rows = client.get("/api/admin/registrations?source=simulator").json()["items"]
     assert rows[0]["bib"] == "DEMO-000001"
     assert client.delete("/api/demo/registrations").status_code == 204
+
+
+def test_postgres_admin_and_online_share_one_sequence_and_reject_duplicates(postgres_site):
+    from sqlalchemy.exc import IntegrityError
+
+    client, _, _, engine = postgres_site
+    payload = cash_payload()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        cash_future = pool.submit(client.post, "/api/admin/cash-registrations", json=payload)
+        online_future = pool.submit(register, client)
+        cash = cash_future.result()
+        order, online_payload = online_future.result()
+    assert cash.status_code == 201
+    cash_number = cash.json()["participants"][0]["registration_number"]
+    assert {cash_number, order["registration_number"]} == {"AK 260001", "AK 260002"}
+    assert client.post("/api/admin/cash-registrations", json=payload).json() == cash.json()
+    assert client.post("/api/registrations", json=online_payload).json()["registration_number"] == order["registration_number"]
+    for duplicate in (cash_number, cash_number.replace(" ", "")):
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(insert(numbers).values(registration_id=str(uuid4()), code=duplicate))
+    with engine.connect() as connection:
+        assert len(connection.execute(select(numbers)).all()) == 2
 
 
 def test_sqlite_copy_preserves_data_sequences_and_rejects_overwrite(postgres_site, tmp_path):

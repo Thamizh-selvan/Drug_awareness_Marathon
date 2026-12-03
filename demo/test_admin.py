@@ -224,13 +224,13 @@ def test_cash_batch_is_protected_atomic_and_idempotent(admin_site):
     assert response.status_code == 201, response.text
     batch = response.json()
     assert batch["total_paise"] == 1375000
-    assert [row["registration_number"] for row in batch["participants"]] == [f"AK{index:05d}" for index in range(1, 51)]
+    assert [row["registration_number"] for row in batch["participants"]] == [f"AK 26{index:04d}" for index in range(1, 51)]
     assert client.post(endpoint, json=payload).json() == batch
     assert client.post(endpoint, json={**payload, "group_name": "Other school"}).status_code == 409
     assert client.post(endpoint, json={**payload, "request_key": str(uuid4())}).status_code == 409
     assert client.post(endpoint, json={**cash_payload(), "cash_received": False}).status_code == 422
     assert client.get("/api/admin/registrations?source=cash&status=PAID_CASH").json()["total"] == 50
-    assert client.get("/api/admin/registrations?query=AK00050").json()["total"] == 1
+    assert client.get("/api/admin/registrations", params={"query": "AK 260050"}).json()["total"] == 1
     exported = client.post("/api/admin/export?source=cash")
     workbook = load_workbook(BytesIO(exported.content))
     rows = list(workbook.active.values)
@@ -257,7 +257,7 @@ def test_admin_edits_preserve_numbers_and_payments(admin_site):
     assert client.patch(endpoint, json=changes).json()["revision"] == 2
     assert client.patch(endpoint, json=changes).status_code == 409
     row = client.get("/api/admin/registrations").json()["items"][0]
-    assert row["name"] == changes["name"] and row["registration_number"] == "AK00001"
+    assert row["name"] == changes["name"] and row["registration_number"] == "AK 260001"
     assert row["race_day_age"] == 26 and row["competitive_prize_eligible"] is False
     assert row["status"] == "PAID_CASH" and row["amount_paise"] == 25000 and row["order_id"] is None
     assert row["policy_accepted_at"] == accepted_at
@@ -297,11 +297,11 @@ def test_cash_concurrent_batches_and_restart_keep_numbers(admin_site):
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(lambda payload: client.post("/api/admin/cash-registrations", json=payload), [cash_payload(), cash_payload()]))
     assert all(response.status_code == 201 for response in responses)
-    assert {response.json()["participants"][0]["registration_number"] for response in responses} == {"AK00001", "AK00002"}
+    assert {response.json()["participants"][0]["registration_number"] for response in responses} == {"AK 260001", "AK 260002"}
     with TestClient(create_app(database), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as restarted:
         token = restarted.post("/api/admin/login", json={"password": password}).json()["csrf"]
         response = restarted.post("/api/admin/cash-registrations", json=cash_payload(), headers={"X-Admin-CSRF": token})
-        assert response.json()["participants"][0]["registration_number"] == "AK00003"
+        assert response.json()["participants"][0]["registration_number"] == "AK 260003"
 
 
 def test_cash_csv_preview_is_validated_and_does_not_save(admin_site):
@@ -335,6 +335,7 @@ def test_legacy_records_gain_address_and_stable_numbers(admin_site):
         identifier = connection.scalar(select(entries.c.id))
         connection.execute(insert(numbers).values(registration_id=identifier))
         connection.exec_driver_sql("DROP INDEX participant_number_code_unique")
+        connection.exec_driver_sql("DROP INDEX participant_number_normalized_unique")
         connection.exec_driver_sql("ALTER TABLE participant_numbers DROP COLUMN code")
         for field in ("area_name", "post", "taluk", "district", "pincode", "payment_method", "group_name", "receipt_reference", "cash_batch_id", "revision", "tshirt_name", "date_of_birth", "prize_division", "policy_version", "policy_accepted_at", "rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed", "guardian_consent"):
             connection.exec_driver_sql(f"ALTER TABLE test_registrations DROP COLUMN {field}")
@@ -349,7 +350,31 @@ def test_legacy_records_gain_address_and_stable_numbers(admin_site):
             assert row["rules_acknowledged"] is False and row["instagram_confirmed"] is False
             assert row["status"] == "PARTIALLY_REFUNDED" and row["amount_paise"] == 30000
             new_number = restarted.post("/api/admin/cash-registrations", json=cash_payload()).json()["participants"][0]["registration_number"]
-            assert new_number == f"AK{_ + 2:05d}"
+            assert new_number == f"AK 26{_ + 2:04d}"
+
+
+def test_number_allocation_skips_legacy_collisions_and_database_rejects_duplicates(admin_site):
+    from sqlalchemy.exc import IntegrityError
+    from demo.database import serialize_writes
+    from demo.razorpay_payments import allocate_number
+
+    client, password, database = admin_site
+    client.headers["X-Admin-CSRF"] = client.post("/api/admin/login", json={"password": password}).json()["csrf"]
+    payload = cash_payload()
+    payload["participants"][0]["registration_number"] = "AK 260001"
+    assert client.post("/api/admin/cash-registrations", json=payload).status_code == 422
+    engine = create_engine(f"sqlite:///{database}")
+    identifier = str(uuid4())
+    with engine.begin() as connection:
+        serialize_writes(connection)
+        connection.execute(insert(numbers).values(registration_id=str(uuid4()), code="AK260002"))
+        assert allocate_number(connection, identifier) == "AK 260003"
+        assert allocate_number(connection, identifier) == "AK 260003"
+    for duplicate in ("AK 260003", "AK260003"):
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(insert(numbers).values(registration_id=str(uuid4()), code=duplicate))
+    engine.dispose()
 
 
 def test_3k_prizes_are_strictly_under_15(admin_site):

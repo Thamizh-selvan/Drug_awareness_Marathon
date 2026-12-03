@@ -88,7 +88,7 @@ def test_orders_are_server_owned_and_idempotent(payment_site):
     order, payload = register(client)
     again = client.post("/api/registrations", json=payload)
     assert again.json()["id"] == order["id"]
-    assert again.json()["registration_number"] == order["registration_number"] == "AK00001"
+    assert again.json()["registration_number"] == order["registration_number"] == "AK 260001"
     assert gateway.order.create.call_count == 1
     assert gateway.order.create.call_args.args[0]["amount"] == 25000
     assert client.post("/api/registrations", json={**payload, "name": "Other Runner"}).status_code == 409
@@ -134,8 +134,8 @@ def test_registration_numbers_are_unique_before_payment(payment_site):
     first, _ = register(client)
     gateway.order.create.return_value["id"] = "order_" + token_hex(8)
     second, _ = register(client)
-    assert first["registration_number"] == "AK00001"
-    assert second["registration_number"] == "AK00002"
+    assert first["registration_number"] == "AK 260001"
+    assert second["registration_number"] == "AK 260002"
     assert first["status"] == second["status"] == "PENDING"
     assert first["bib"] is None
 
@@ -207,7 +207,7 @@ def test_capture_duplicate_paid_event_and_pdf(payment_site, caplog):
         page = pdf[0]
         text = page.get_textpage().get_text_range()
         assert "CONFIRMED - TEST PAYMENT" in text
-        assert "Registration number: AK00001" in text
+        assert "Registration number: AK 260001" in text
         assert "3K: 3.4 km loop" in text
         assert "Annamalai" in text
         assert "T-shirt: 36" in text
