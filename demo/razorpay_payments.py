@@ -17,6 +17,7 @@ from demo.database import serialize_writes
 
 payment_metadata = MetaData()
 POLICY_VERSION = "2026-12-02-r2"
+RESERVED_REGISTRATION_NUMBERS = frozenset({9, 23, 139})
 ACKNOWLEDGEMENTS = ("rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed", "guardian_consent")
 numbers = Table("participant_numbers", payment_metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
@@ -37,7 +38,7 @@ def allocate_number(connection, identifier, *, legacy=False):
     while True:
         number = connection.execute(insert(numbers).values(registration_id=identifier)).inserted_primary_key[0]
         code = f"AK26{number:04d}" if legacy else f"AK 26{number:04d}"
-        if not connection.scalar(select(numbers.c.id).where(func.replace(numbers.c.code, " ", "") == code.replace(" ", ""))):
+        if (legacy or number not in RESERVED_REGISTRATION_NUMBERS) and not connection.scalar(select(numbers.c.id).where(func.replace(numbers.c.code, " ", "") == code.replace(" ", ""))):
             connection.execute(update(numbers).where(numbers.c.id == number).values(code=code))
             return code
         connection.execute(delete(numbers).where(numbers.c.id == number))

@@ -224,7 +224,7 @@ def test_cash_batch_is_protected_atomic_and_idempotent(admin_site):
     assert response.status_code == 201, response.text
     batch = response.json()
     assert batch["total_paise"] == 1375000
-    assert [row["registration_number"] for row in batch["participants"]] == [f"AK 26{index:04d}" for index in range(1, 51)]
+    assert [row["registration_number"] for row in batch["participants"]] == [f"AK 26{index:04d}" for index in range(1, 53) if index not in {9, 23}]
     assert client.post(endpoint, json=payload).json() == batch
     assert client.post(endpoint, json={**payload, "group_name": "Other school"}).status_code == 409
     assert client.post(endpoint, json={**payload, "request_key": str(uuid4())}).status_code == 409
@@ -374,6 +374,38 @@ def test_number_allocation_skips_legacy_collisions_and_database_rejects_duplicat
         with pytest.raises(IntegrityError):
             with engine.begin() as connection:
                 connection.execute(insert(numbers).values(registration_id=str(uuid4()), code=duplicate))
+    engine.dispose()
+
+
+@pytest.mark.parametrize("reserved", [9, 23, 139])
+def test_number_allocation_skips_reserved_numbers(admin_site, reserved):
+    from demo.database import serialize_writes
+    from demo.razorpay_payments import allocate_number
+
+    _, _, database = admin_site
+    engine = create_engine(f"sqlite:///{database}")
+    identifier = str(uuid4())
+    with engine.begin() as connection:
+        serialize_writes(connection)
+        connection.execute(insert(numbers).values(id=reserved - 1, registration_id=str(uuid4()), code=f"AK 26{reserved - 1:04d}"))
+        expected = f"AK 26{reserved + 1:04d}"
+        assert allocate_number(connection, identifier) == expected
+        assert allocate_number(connection, identifier) == expected
+        assert connection.scalar(select(numbers.c.id).where(numbers.c.id == reserved)) is None
+        assert allocate_number(connection, str(uuid4())) == f"AK 26{reserved + 2:04d}"
+    engine.dispose()
+
+
+@pytest.mark.parametrize("code", ["AK260009", "AK 260009", None])
+def test_reserved_numbers_do_not_renumber_existing_entries(admin_site, code):
+    from demo.razorpay_payments import allocate_number
+
+    _, _, database = admin_site
+    engine = create_engine(f"sqlite:///{database}")
+    identifier = str(uuid4())
+    with engine.begin() as connection:
+        connection.execute(insert(numbers).values(id=9, registration_id=identifier, code=code))
+        assert allocate_number(connection, identifier) == (code or "AK260009")
     engine.dispose()
 
 

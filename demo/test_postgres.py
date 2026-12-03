@@ -65,13 +65,13 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     assert cash.json()["participants"][0]["registration_number"] == "AK 260001"
     assert client.post("/api/admin/cash-registrations", json=payload).json() == cash.json()
     order, _ = register(client)
-    assert order["registration_number"] == "AK 260051"
+    assert order["registration_number"] == "AK 260053"
     assert deliver(client, secret, payment_event(order), "evt_postgres").status_code == 200
     assert deliver(client, secret, payment_event(order), "evt_postgres").json()["status"] == "duplicate"
     confirmed = client.get(f"/api/registrations/{order['id']}").json()
     assert confirmed["status"] == "CONFIRMED" and confirmed["pdf_ready"]
     assert client.get(f"/api/registrations/{order['id']}/bib.pdf").content.startswith(b"%PDF")
-    listed = client.get("/api/admin/registrations", params={"query": "AK 260051"}).json()
+    listed = client.get("/api/admin/registrations", params={"query": "AK 260053"}).json()
     assert listed["total"] == 1 and listed["items"][0]["bib"] == "TEST-000001"
     corrected = {**payload["participants"][0], "name": "Corrected Postgres Runner", "revision": 1}
     identifier = cash.json()["participants"][0]["id"]
@@ -108,10 +108,14 @@ def test_postgres_concurrency_and_large_number_format(postgres_site):
     assert client.delete("/api/demo/registrations").status_code == 204
 
 
-def test_postgres_admin_and_online_share_one_sequence_and_reject_duplicates(postgres_site):
+@pytest.mark.parametrize("previous_number", [0, 8, 22, 138])
+def test_postgres_admin_and_online_share_one_sequence_and_reject_duplicates(postgres_site, previous_number):
     from sqlalchemy.exc import IntegrityError
 
     client, _, _, engine = postgres_site
+    if previous_number:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("SELECT setval(pg_get_serial_sequence('participant_numbers', 'id'), %s, true)", (previous_number,))
     payload = cash_payload()
     with ThreadPoolExecutor(max_workers=2) as pool:
         cash_future = pool.submit(client.post, "/api/admin/cash-registrations", json=payload)
@@ -120,7 +124,8 @@ def test_postgres_admin_and_online_share_one_sequence_and_reject_duplicates(post
         order, online_payload = online_future.result()
     assert cash.status_code == 201
     cash_number = cash.json()["participants"][0]["registration_number"]
-    assert {cash_number, order["registration_number"]} == {"AK 260001", "AK 260002"}
+    first_number = previous_number + 2 if previous_number else 1
+    assert {cash_number, order["registration_number"]} == {f"AK 26{first_number:04d}", f"AK 26{first_number + 1:04d}"}
     assert client.post("/api/admin/cash-registrations", json=payload).json() == cash.json()
     assert client.post("/api/registrations", json=online_payload).json()["registration_number"] == order["registration_number"]
     for duplicate in (cash_number, cash_number.replace(" ", "")):
