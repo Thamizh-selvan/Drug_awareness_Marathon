@@ -163,7 +163,8 @@
     @media (prefers-reduced-motion: reduce) { .medal-card::after { display: none; } }
     .registration { background: transparent; }
     #test-registration { max-width: 520px; background: #133c33; }
-    #rules, #legal { background: #133c33; }
+    #rules .inner { width: calc(51vw - 64px); padding-right: 24px; overflow-wrap: anywhere; }
+    #legal { background: #133c33; }
     .printing-name { white-space: pre-wrap; overflow-wrap: anywhere; }
     .prize-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 32px; }
     .prize-tables table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; background: #10392f; }
@@ -244,6 +245,8 @@
       .organiser-badge strong { font-size: 15px; }
       .shell { margin-left: 0; padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
       .inner { width: 100%; padding: 36px 40px 36px 20px; }
+      #rules .inner { width: 64vw; padding-right: 20px; }
+      html:lang(ta) #rules h2 { font-size: 20px; }
       header .inner { padding: 14px 20px; }
       header nav { display: none; }
       h1 { font-size: 54px; max-width: 560px; }

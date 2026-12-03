@@ -28,6 +28,36 @@ async function fillParticipantRules(page) {
   await page.locator('[name="test-consent"]').check();
 }
 
+test('Rules leave the track visible beside the text on mobile and desktop', async ({ page }) => {
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const language of ['en', 'ta']) {
+      if (await page.locator('html').getAttribute('lang') !== language) await page.locator('#language-toggle').click();
+      await page.locator('#rules').evaluate(element => element.scrollIntoView({ block: 'start' }));
+      await expect(page.locator('#rules')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(page.locator('#rules .inner')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      const clearTrackMargin = await page.locator('#rules .inner').evaluate(element => {
+        const style = getComputedStyle(element);
+        const trackLeft = innerWidth * (innerWidth <= 800 ? 0.64 : 0.51) - 8;
+        return trackLeft - (element.getBoundingClientRect().right - parseFloat(style.paddingRight));
+      });
+      expect(clearTrackMargin).toBeGreaterThanOrEqual(0);
+      const headingFits = await page.locator('#rules h2').evaluate(async element => {
+        await document.fonts.ready;
+        const style = getComputedStyle(element);
+        const context = document.createElement('canvas').getContext('2d');
+        context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        return element.textContent.trim().split(/\s+/).every(word => context.measureText(word).width <= element.clientWidth);
+      });
+      expect(headingFits).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await mkdir(`artifacts/rules-track/${width}`, { recursive: true });
+      await page.screenshot({ path: `artifacts/rules-track/${width}/${language}.png` });
+    }
+  }
+});
+
 test('Tamil language switch translates rules and checkout without changing participant input', async ({ page }) => {
   await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: false, test_only: true, amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR' } }));
   await page.goto('/');
