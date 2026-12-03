@@ -51,15 +51,16 @@ def test_participant_rules_preserve_printing_name_and_require_acknowledgements()
 
 
 @pytest.fixture
-def payment_site(tmp_path):
+def payment_site(tmp_path, request):
+    mode = getattr(request, "param", "test")
     secret = token_hex(32)
     key_secret = token_hex(32)
-    key_id = "rzp_test_" + token_hex(8)
+    key_id = f"rzp_{mode}_" + token_hex(8)
     gateway = Mock()
     gateway.utility = razorpay.Client(auth=(key_id, key_secret)).utility
     gateway.order.create.return_value = {"id": "order_" + token_hex(8), "amount": 25000, "currency": "INR"}
     database = tmp_path / "payments.sqlite3"
-    with patch.dict("os.environ", {"RAZORPAY_KEY_ID": key_id, "RAZORPAY_KEY_SECRET": key_secret, "RAZORPAY_WEBHOOK_SECRET": secret, "RAZORPAY_TEST_AMOUNT_PAISE": "25000", "SMTP_HOST": "", "SMTP_FROM": ""}), patch("demo.razorpay_payments.razorpay.Client", return_value=gateway):
+    with patch.dict("os.environ", {"RAZORPAY_MODE": mode, "RAZORPAY_LIVE_ENABLED": "true", "RAZORPAY_KEY_ID": key_id, "RAZORPAY_KEY_SECRET": key_secret, "RAZORPAY_WEBHOOK_SECRET": secret, "RAZORPAY_TEST_AMOUNT_PAISE": "25000", "SMTP_HOST": "", "SMTP_FROM": ""}), patch("demo.razorpay_payments.razorpay.Client", return_value=gateway):
         app = create_app(database)
         with TestClient(app, headers={"X-Demo-Request": "1"}) as client:
             client.get("/api/demo/config")
@@ -68,6 +69,7 @@ def payment_site(tmp_path):
 
 def register(client):
     payload = {"name": "Demo Test Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, **PARTICIPANT_RULES, "category": "3k", "shirt_size": "36", "request_key": str(uuid4()), "test_only": True}
+    payload["test_only"] = client.get("/api/payments/config").json()["test_only"]
     response = client.post("/api/registrations", json=payload)
     assert response.status_code == 201, response.text
     return response.json(), payload
@@ -81,6 +83,71 @@ def deliver(client, secret, event, identifier=None):
     raw = json.dumps(event, ensure_ascii=False, indent=2).encode()
     signature = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
     return client.post("/api/webhooks/razorpay", content=raw, headers={"X-Razorpay-Event-Id": identifier or "evt_" + token_hex(8), "X-Razorpay-Signature": signature, "Content-Type": "application/json"})
+
+
+@pytest.mark.parametrize("payment_site", ["live"], indirect=True)
+def test_live_registration_requires_capture_and_preserves_numbers(payment_site):
+    client, gateway, secret, _, _ = payment_site
+    assert client.post('/api/demo/registrations', json={}).status_code == 404
+    assert client.get('/api/demo/config').status_code == 200
+    assert client.get("/api/payments/config").json()["test_only"] is False
+    order, payload = register(client)
+    assert order["test_only"] is False and order["bib"] is None
+    assert order["registration_number"] == "AK 260001"
+    assert client.post("/api/registrations", json={**payload, "test_only": True}).status_code == 422
+    assert client.post("/api/registrations", json={**payload, "test_only": "false"}).status_code == 422
+    assert client.post("/api/registrations", json=payload).json()["id"] == order["id"]
+    assert gateway.order.create.call_count == 1
+    assert client.post("/api/webhooks/razorpay", json=payment_event(order)).status_code == 400
+    deliver(client, secret, payment_event(order, amount=1))
+    assert client.get(f"/api/registrations/{order['id']}").json()["status"] == "PENDING"
+    captured = payment_event(order)
+    assert deliver(client, secret, captured, "evt_live_capture").json()["outcome"] == "confirmed"
+    assert deliver(client, secret, captured, "evt_live_capture").json()["status"] == "duplicate"
+    status = client.get(f"/api/registrations/{order['id']}").json()
+    assert status["test_only"] is False and status["bib"] == "AK 260001" and status["pdf_ready"]
+    document = pypdfium2.PdfDocument(client.get(f"/api/registrations/{order['id']}/bib.pdf").content)
+    pdf_page = document[0]
+    text_page = pdf_page.get_textpage()
+    text = text_page.get_text_range()
+    text_page.close()
+    pdf_page.close()
+    document.close()
+    assert "REGISTRATION CONFIRMED" in text and "TEST" not in text
+
+
+@pytest.mark.parametrize("payment_site", ["live"], indirect=True)
+def test_live_events_do_not_confirm_historical_tests(payment_site):
+    client, _, secret, _, database = payment_site
+    order, payload = register(client)
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        connection.execute(entries.update().where(entries.c.id == order["id"]).values(payment_mode="test"))
+    engine.dispose()
+    assert client.post("/api/registrations", json=payload).status_code == 409
+    assert deliver(client, secret, payment_event(order)).json()["outcome"] == "unmatched_order_or_amount"
+    status = client.get(f"/api/registrations/{order['id']}").json()
+    assert status["status"] == "PENDING" and status["test_only"] is True and status["bib"] is None
+
+
+@pytest.mark.parametrize("payment_site", ["live"], indirect=True)
+def test_live_pause_blocks_new_orders_but_accepts_webhooks(payment_site):
+    client, _, secret, _, database = payment_site
+    order, payload = register(client)
+    with patch.dict("os.environ", {"RAZORPAY_LIVE_ENABLED": "false"}):
+        with TestClient(create_app(database), headers={"X-Demo-Request": "1"}) as paused:
+            assert paused.get("/api/payments/config").json()["enabled"] is False
+            assert paused.post("/api/registrations", json=payload).status_code == 503
+            assert deliver(paused, secret, payment_event(order)).json()["outcome"] == "confirmed"
+    assert client.get(f"/api/registrations/{order['id']}").json()["bib"] == "AK 260001"
+
+
+@pytest.mark.parametrize(("mode", "key_mode", "live_enabled", "expected"), [("test", "live", "true", False), ("live", "test", "true", False), ("live", "live", "false", False), ("live", "live", "true", True), ("disabled", "live", "true", False)])
+def test_payment_mode_fails_closed(tmp_path, mode, key_mode, live_enabled, expected):
+    with patch.dict("os.environ", {"RAZORPAY_MODE": mode, "RAZORPAY_LIVE_ENABLED": live_enabled, "RAZORPAY_KEY_ID": f"rzp_{key_mode}_fixture", "RAZORPAY_KEY_SECRET": token_hex(32), "RAZORPAY_WEBHOOK_SECRET": token_hex(32)}), patch("demo.razorpay_payments.razorpay.Client") as gateway:
+        with TestClient(create_app(tmp_path / "mode.sqlite3")) as client:
+            assert client.get("/api/payments/config").json()["enabled"] is expected
+        gateway.return_value.order.create.assert_not_called()
 
 
 def test_orders_are_server_owned_and_idempotent(payment_site):

@@ -2,6 +2,25 @@ import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 
+let livePages;
+async function useLivePages(page) {
+  if (!livePages) livePages = JSON.parse(execFileSync(process.platform === 'win32' ? '.venv/Scripts/python.exe' : 'python', ['-c', `
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from fastapi.testclient import TestClient
+from demo.app import create_app
+with TemporaryDirectory() as folder:
+    with TestClient(create_app(Path(folder) / 'live-preview.sqlite3')) as client:
+        print(json.dumps({path: client.get(path).text for path in ['/', '/about', '/contact', '/terms', '/privacy', '/refund', '/pricing', '/volunteer']}))
+`], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, env: { ...process.env, RAZORPAY_MODE: 'live', RAZORPAY_LIVE_ENABLED: 'false', RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', RAZORPAY_WEBHOOK_SECRET: '' } }));
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    return route.request().isNavigationRequest() && livePages[path] ? route.fulfill({ contentType: 'text/html', body: livePages[path] }) : route.continue();
+  });
+  await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: false, test_only: false, mode: 'live', amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR' } }));
+}
+
 async function fillParticipantRules(page) {
   await page.locator('[name="test-tshirt_name"]').fill('  Tamil Runner  ');
   await page.locator('[name="test-date_of_birth"]').fill('2000-01-01');
@@ -31,13 +50,13 @@ test('Tamil language switch translates rules and checkout without changing parti
   await expect(page.locator('#route-title')).toHaveText('3K: 3.4 km loop');
 });
 
-test('Tamil persists across public pages with no untranslated site text', async ({ page }) => {
-  await page.goto('/');
+async function checkTamilPages(page) {
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.locator('#language-toggle').click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'ta');
   const missingPages = [];
   for (const path of ['/', '/about', '/contact', '/terms', '/privacy', '/refund', '/pricing', '/volunteer']) {
-    await page.goto(path);
+    await page.goto(path, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('lang', 'ta');
     if (path === '/') {
       await page.locator('#route').scrollIntoViewIfNeeded();
@@ -65,6 +84,74 @@ test('Tamil persists across public pages with no untranslated site text', async 
   await page.goto('/privacy');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(page.locator('#legal')).toContainText('Participant data');
+}
+
+test('Tamil persists across public pages with no untranslated site text', async ({ page }) => {
+  await checkTamilPages(page);
+});
+
+test('Live public pages preserve full Tamil localization', async ({ page }) => {
+  test.setTimeout(90000);
+  await useLivePages(page);
+  await checkTamilPages(page);
+});
+
+test('Live checkout separates test history and confirms only from server state', async ({ page }) => {
+  await useLivePages(page);
+  const identifier = '00000000-0000-4000-8000-000000000009';
+  let submitted;
+  let state = 'PENDING';
+  let oldTestRequested = false;
+  await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: true, test_only: false, mode: 'live', amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR' } }));
+  await page.route('**/api/registrations/old-test', route => { oldTestRequested = true; return route.fulfill({ status: 404, json: { detail: 'Registration not found.' } }); });
+  await page.route('**/api/registrations', route => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ json: { id: identifier, test_only: false, registration_number: 'AK 260009', status: 'PENDING', checkout: { order_id: 'order_live_fixture', amount: 25000 } } });
+  });
+  await page.route(`**/api/registrations/${identifier}`, route => route.fulfill({ json: { id: identifier, test_only: false, registration_number: 'AK 260009', status: state, bib: state === 'CONFIRMED' ? 'AK 260009' : null, pdf_ready: state === 'CONFIRMED', email_status: 'disabled' } }));
+  await page.addInitScript(() => {
+    localStorage.setItem('test-registration-id', 'old-test');
+    localStorage.setItem('event-language', 'ta');
+    window.Razorpay = class {
+      constructor(options) { this.options = options; window.checkoutLanguage = options.config.display.language; }
+      on() {}
+      open() { this.options.handler({}); }
+    };
+  });
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#registration')).toBeHidden();
+  await expect(page.locator('#test-pay')).toHaveText('பதிவுக் கட்டணத்தைச் செலுத்தவும்');
+  await page.locator('[name="test-name"]').fill('Rules');
+  await page.locator('[name="test-email"]').fill('runner@example.com');
+  await fillParticipantRules(page);
+  await page.locator('[name="test-tshirt_name"]').fill('  தமிழ் Runner  ');
+  await page.locator('[name="test-phone"]').fill('9000090000');
+  await page.locator('[name="test-shirt"]').selectOption('36');
+  for (const [field, value] of Object.entries({ area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' })) await page.locator(`[name="test-${field}"]`).fill(value);
+  await page.locator('#test-pay').click();
+  await expect(page.locator('#test-payment-status')).toContainText('நிலுவையில் உள்ளது');
+  await expect(page.locator('#test-confirmation')).toBeHidden();
+  expect(submitted).toMatchObject({ test_only: false, name: 'Rules', tshirt_name: '  தமிழ் Runner  ', rules_acknowledged: true });
+  expect(submitted).not.toHaveProperty('amount_paise');
+  expect(oldTestRequested).toBe(false);
+  expect(await page.evaluate(() => window.checkoutLanguage)).toBe('tam');
+  state = 'CONFIRMED';
+  await page.locator('#test-refresh').click();
+  await expect(page.locator('#test-bib-number')).toHaveText('AK 260009');
+  await expect(page.locator('#test-confirmation')).not.toContainText('TEST');
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await mkdir(`artifacts/live/${width}`, { recursive: true });
+    await page.locator('#test-registration').screenshot({ path: `artifacts/live/${width}/registration-ta.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.locator('#language-toggle').click();
+  await expect(page.locator('#test-payment-status')).toHaveText('CONFIRMED / PAYMENT');
+  await expect(page.locator('#test-pay')).toHaveText('Pay registration fee');
+  state = 'REFUNDED';
+  await page.locator('#test-refresh').click();
+  await expect(page.locator('#test-confirmation')).toBeHidden();
+  await expect(page.locator('#test-payment-status')).toHaveText('REFUNDED / PAYMENT');
 });
 
 test('Tamil checkout translates validation and payment states without altering submitted data', async ({ page }) => {

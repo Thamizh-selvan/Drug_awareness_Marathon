@@ -1,6 +1,6 @@
 # Run for Hope Test Preview
 
-A server-rendered event preview with local PostgreSQL (SQLite fallback), closed-loop course maps, a finisher-medal preview, a simulator and a separate **Razorpay test-mode** checkout. Neither flow collects real money or issues valid race entries. Use fictional names and test details only.
+A server-rendered event site with PostgreSQL (SQLite fallback), closed-loop course maps, registration, and separately gated Razorpay test/live checkout. The default test mode and simulator never collect real money or issue valid race entries. Use fictional details in test mode. Live mode requires matching live credentials and an explicit enable flag; see **Live Payments** below.
 
 ## Run Locally
 
@@ -96,7 +96,7 @@ On the Hobby workspace, Render's paid database provides a three-day point-in-tim
 
 Verify an export before relying on it: extract the `.dir.tar.gz` in a temporary location (Linux handles Render's timestamp directory names), inspect its catalogue with `pg_restore --list`, then restore into a separate empty PostgreSQL database using `pg_restore --exit-on-error --no-owner --no-acl`. Compare all application tables, record counts and sequence state, and retain a checksum/verification report. Never restore over the active hosted or local database. A downloaded archive containing only an empty `public` schema is not an application backup; request a fresh export after database initialization. Remove only the temporary verification database after successful checks.
 
-Admin credentials and Razorpay configuration are separate from this infrastructure upgrade. Live payments remain on hold, and the application remains TEST-only. The existing test webhook still targets `track-demo-preview`; do not switch it until the new service's test credentials and webhook delivery have been verified.
+Admin credentials and Razorpay configuration are separate from the infrastructure upgrade. Upgrading hosting alone does not activate payments. Keep the old preview's test webhook separate from the primary site's live webhook; never copy live credentials into the old preview.
 
 ## Try The Checkout
 
@@ -106,7 +106,7 @@ Admin credentials and Razorpay configuration are separate from this infrastructu
 4. Success produces a visibly prefixed `DEMO-` bib. Failure/cancellation never produces a bib. Every result remains labelled as a simulation.
 5. Close/reopen a pending checkout, or use **Resume demo** in the saved-entry list. Reload to see persistence. Completed simulations cannot be changed; start another demo to try a different outcome.
 
-Category prices are **3K: INR 250** and **7K: INR 300**, controlled by `categories[].fee_inr` in YAML for both checkout paths. Payments remain test-only, not valid race entries. Shirt sizes are the even-numbered sizes **28 through 50**. The browser collects ten mobile digits; the API requires `+91` followed by a valid ten-digit Indian mobile number. Client-supplied amounts are rejected. Event facts are read from validated YAML and supplied to the server-rendered page and `/api/event`; the browser's branding translations use that same config.
+Category prices are **3K: INR 250** and **7K: INR 300**, controlled by `categories[].fee_inr` in YAML for both checkout paths. Test payments are not valid race entries; live checkout is separately gated below. Shirt sizes are the even-numbered sizes **28 through 50**. The browser collects ten mobile digits; the API requires `+91` followed by a valid ten-digit Indian mobile number. Client-supplied amounts are rejected. Event facts are read from validated YAML and supplied to the server-rendered page and `/api/event`; the browser's branding translations use that same config.
 
 ## Branding And Content
 
@@ -147,13 +147,13 @@ When the input package is absent, the builder can use the existing root routes a
 
 ## Local Data
 
-Storage uses PostgreSQL when `DATABASE_URL` is configured, otherwise SQLite creates `demo.sqlite3` outside the public directory. Simulator tables retain fictional name, phone, category, shirt size and outcome. The separate test-payment tables also retain the test email, provider order/payment IDs, webhook event IDs/body hashes, refunds, bib sequence and confirmation jobs/PDFs. Name, email and phone prefill Razorpay checkout. No card details or gateway secrets are stored in the database. Application webhook logs contain only event types and outcomes. Startup adds missing phone columns to existing demo databases without deleting records; older rows retain an empty phone and their historical shirt size.
+Storage uses PostgreSQL when `DATABASE_URL` is configured, otherwise SQLite creates `demo.sqlite3` outside the public directory. Simulator tables retain fictional name, phone, category, shirt size and outcome. The separate payment tables retain participant details, persisted payment mode, email, provider order/payment IDs, webhook event IDs/body hashes, refunds, bib sequence and confirmation jobs/PDFs. Name, email and phone prefill Razorpay checkout. No card details or gateway secrets are stored in the database. Application webhook logs contain only event types and outcomes. Startup adds missing columns without deleting records; older rows retain their historical values.
 
 A random httpOnly, SameSite browser cookie scopes entry access. Its lifetime is 24 hours; expiry removes access, not the underlying database records. The cookie is not Secure on loopback HTTP and is Secure when the Render hostname is configured. This is not production authentication.
 
-**Clear my demo entries** deletes simulator records only. **Start another test** resets the checkout form, not saved Razorpay test records. Deleting the SQLite file does not reset PostgreSQL. Back up the active database before any intentional reset. Database files, backups, `.venv`, `.env` and bytecode are git-ignored. Do not enter real participant data.
+**Clear my demo entries** deletes simulator records only in test mode. Starting another registration resets the checkout form, not saved payment records. Deleting the SQLite file does not reset PostgreSQL. Back up the active database before any intentional reset. Database files, backups, `.venv`, `.env` and bytecode are git-ignored. Use fictional participant data in local tests and previews.
 
-The simulator shows the latest 10 session entries. Request keys, serialized database writes and unique constraints prevent duplicate order creation, webhook processing and bib assignment while the database exists. There are no production slot holds or verified race-entry claims.
+The simulator shows the latest 10 session entries. Request keys, serialized database writes and unique constraints prevent duplicate order creation, webhook processing and bib assignment while the database exists. Simulator entries never verify real payment or race registration. No overall participant cap is imposed.
 
 ## Administrator Access
 
@@ -177,7 +177,7 @@ For a separate hosted password without changing local credentials, run:
 
 This creates `.env.hosted-admin` containing only `ADMIN_PASSWORD_HASH`, and `.env.hosted-admin-credentials.json` containing the private password. Both files are Git-ignored and restricted to the current account. Use Render **Environment > Edit > Add variable options > Import from .env > Choose a file** to import only `.env.hosted-admin`, then save and deploy. Do not upload either file through **Secret Files**, and never upload the password JSON. Existing `DATABASE_URL` and `PYTHON_VERSION` must remain unchanged. The hosted login is <https://atturrunforhope.onrender.com/admin>; move its password to your password manager and keep credential files closed when sharing editor context. Use `--hosted --rotate` only for an intentional hosted-password reset.
 
-The workspace combines Razorpay TEST, simulator and admin-recorded cash entries. It includes participant name, phone, email where collected, address, category, shirt size, amount, status, registration number, bib, registration time, provider references, refunded amount, and confirmation email/PDF state. Search names, contacts, registration numbers, bibs, school/group names, receipt references and addresses; filter by source, category, payment status and shirt size. Historical records may have blank phone/address fields or letter-based sizes. Admins can record cash batches and correct participant details; there are no deletion, refund or manual online-payment confirmation commands.
+The workspace combines mode-labelled Razorpay live/test, simulator and admin-recorded cash entries. It includes participant name, phone, email where collected, address, category, shirt size, amount, status, registration number, bib, registration time, provider references, refunded amount, and confirmation email/PDF state. Search names, contacts, registration numbers, bibs, school/group names, receipt references and addresses; filter by source, category, payment status and shirt size. Historical records may have blank phone/address fields or letter-based sizes. Admins can record cash batches and correct participant details; there are no deletion, refund or manual online-payment confirmation commands.
 
 **Export Excel** downloads a genuine `.xlsx` workbook containing all matching records, not just the current page, up to 10,000 rows. Narrow the filters for larger datasets. Phone numbers remain text and participant input cannot become spreadsheet formulas. Exports contain personal information: restrict access, keep them off public/shared folders and delete them according to the organiser's retention policy. Exports are not encrypted by this app.
 
@@ -185,7 +185,7 @@ Security controls include Argon2id password hashing, hashed opaque session token
 
 Login attempts are limited to five per connection IP and twenty total in 15 minutes, including successful attempts. Counters persist in the active database across normal local process restarts; waiting 15 minutes restores access. The limiter deliberately ignores untrusted forwarded-IP headers. Behind Render's proxy, testers may share the same connection-IP limit. A global limit also lets an attacker temporarily deny new logins; it is not a replacement for upstream abuse protection.
 
-**Before public use with real participant data:** require HTTPS and an MFA-protected identity-aware proxy or equivalent managed administrator identity, add edge rate limits, durable storage/backups, monitoring and access review, and obtain an independent security review. This is one shared administrator account, not individual administrator roles or an "unbreakable" system. Keep the single-worker preview configuration. Render Free's ephemeral SQLite also loses sessions, counters and registrations when its filesystem is replaced. The overall application remains TEST-only.
+**Before public use with real participant data:** require HTTPS and an MFA-protected identity-aware proxy or equivalent managed administrator identity, add edge rate limits, durable storage/backups, monitoring and access review, and obtain an independent security review. This is one shared administrator account, not individual administrator roles or an "unbreakable" system. Keep the single-worker configuration. Render Free's ephemeral SQLite also loses sessions, counters and registrations when its filesystem is replaced. Live payment activation does not implement MFA, individual roles or an independent security review.
 
 Admin backend tests cover authentication, origin/CSRF rejection, idle/absolute expiry, password rotation, persistent throttling, hosted cookies/headers, filtered exports, formula injection and fail-closed configuration. The browser test uses synthetic API fixtures to check login, filtering, details, literal HTML-like names, downloads, logout, expired-session cleanup and mobile/desktop layout. Screenshots are under `artifacts/admin`.
 
@@ -193,7 +193,7 @@ Admin backend tests cover authentication, origin/CSRF rejection, idle/absolute e
 
 The public English/Tamil switch covers navigation, rules, consent, privacy/refund/pricing pages, forms, validation, checkout states, route checkpoints, map controls and elevation labels. The selection is stored as `event-language` and survives navigation/reloads. Site-owned text and accessible labels are translated through `docs/i18n/ta.js` and reversible bindings in `docs/site-content.js`; participant inputs, exact printing names, identifiers, API values and route data are never translated. Dynamic content is localized as it is added. Update the translation catalog when changing English copy; browser coverage scans all public pages and tests asynchronous checkout/map updates and both language directions.
 
-Razorpay receives its documented `config.display.language` value (`tam` or `en`) when a checkout opens. Provider language configuration is verified with a mock, not a real payment. Payments remain paused. Third-party street-map image labels, original artwork and generated PDF/email documents are outside this page switch and remain unchanged. Tamil wording should receive an organizer/native-speaker review before live registration.
+Razorpay receives its documented `config.display.language` value (`tam` or `en`) when a checkout opens. Provider language configuration is verified with a mock, not a real payment. Both test and live pages have Tamil coverage. Third-party street-map image labels, original artwork and generated PDF/email documents are outside this page switch. Tamil wording should receive an organizer/native-speaker review.
 
 ## Cash Registrations And Numbers
 
@@ -258,13 +258,31 @@ Current screenshots are under `artifacts/v2/390` and `artifacts/v2/1440`, includ
 
 V2 local mobile Lighthouse: **99 performance / 100 accessibility**, CLS **0**. The JSON report is in `artifacts/v2/lighthouse-mobile.json`. Local scores are not guarantees for Render or third-party tile delivery. Lighthouse is temporary audit tooling, not a project dependency, because its dependency chain had unresolved advisories.
 
+## Live Payments
+
+The primary endpoint is `https://atturrunforhope.onrender.com/api/webhooks/razorpay`. Use a separate webhook in Razorpay **Live Mode**, subscribing to `payment.captured`, `payment.failed`, `order.paid`, and `refund.processed`. Configure automatic payment capture in Razorpay. The old preview and local test credentials are separate and must remain unchanged.
+
+- `RAZORPAY_MODE=test` is the default; only `rzp_test_` keys enable test checkout.
+- `RAZORPAY_MODE=live` accepts only `rzp_live_` keys, with both API and webhook secrets present.
+- Live order creation additionally requires `RAZORPAY_LIVE_ENABLED=true`. Stage with `false`, verify the integration, then explicitly enable it.
+- To pause new live payments, set `RAZORPAY_LIVE_ENABLED=false` and redeploy. Keep the live credentials and webhook configured: signed confirmations/refunds for existing orders continue to work while order creation is paused.
+- Never commit credentials. Downloaded `rzp-key*.csv`, `.env.razorpay-live`, other `.env.*` files and artifacts are ignored. Keep credentials outside served directories and restrict local file access.
+
+The database stores each registration's payment mode. Additive startup migrations mark historical online entries, events and refunds as test records; numbers and existing confirmations are preserved. Test and live browser request/history keys are separate. Mode-mismatched registration retries and webhook matches cannot convert a historical test entry into a real entry. Simulator writes are disabled in live mode.
+
+Live payment confirmation requires a correctly signed, matching captured-payment event, not the browser SDK callback. Fees are server-owned. Confirmed live bibs use the existing shared `AK 26...` registration number; historical TEST bibs keep their TEST prefix. Refunded entries cannot download bibs. PDF/email content distinguishes test and live payments. SMTP is optional: without it, the confirmation page still offers a private PDF download and reports email delivery as disabled.
+
+Live-mode tests use isolated databases and mocked gateway calls. Browser tests render live templates through an isolated FastAPI test client and mock payment APIs; they do not create real payments. A read-only API authentication check and signed endpoint check are not proof of an actual customer capture or provider-to-server webhook delivery. Do not create production test registrations or make a charge without separate approval.
+
+The current Render shared outbound CIDR ranges cannot be entered into Razorpay's single-IP-only allowlist. The owner explicitly accepted Razorpay's no-IP-whitelist risk/terms; no dedicated-IP purchase is authorized. Protect the API secret, keep it server-side, and rotate it if exposed.
+
 ## Razorpay Test Mode
 
 Final endpoint after deployment: **https://track-demo-preview.onrender.com/api/webhooks/razorpay**
 
 FastAPI serves pages and APIs together; no separate frontend proxy is required. Only this webhook path bypasses browser-origin/demo-header checks, and it requires the SDK's raw-body signature verification. Missing configuration returns 503; invalid signatures return 400. The body is bounded to 256 KiB.
 
-Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` in local `.env` or Render's Environment settings. Only test-prefixed key IDs enable checkout. Category prices come from YAML; the old `RAZORPAY_TEST_AMOUNT_PAISE` variable is ignored and can be removed from existing environment settings. Only the public key ID reaches the browser, in the `/api/registrations` response; secrets remain server-side.
+Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` in local `.env` or the test service's Render Environment settings. With `RAZORPAY_MODE=test`, only test-prefixed key IDs enable checkout. Category prices come from YAML; the old `RAZORPAY_TEST_AMOUNT_PAISE` variable is ignored and can be removed from existing environment settings. Only the public key ID reaches the browser, in the `/api/registrations` response; secrets remain server-side.
 
 Checkout's `name`, `description`, `image`, `key` and `order_id` options match [Standard Checkout documentation](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/). The browser callback only starts status polling. Matching captured-payment webhooks are the authority for confirmation.
 
@@ -300,8 +318,8 @@ Verified on 2026-11-30: actual sandbox captures at INR 250 / size 28 and INR 300
 ## Go-live
 
 - Verify the paid Render service is connected to paid PostgreSQL **before live mode**, including restart persistence, monitoring and recovery. Free web instances sleep and lose SQLite state; free Render PostgreSQL, if provisioned, has an expiry. Paid infrastructure alone does not make this application production-ready.
-- Migrate data with reviewed migrations, add durable confirmation workers, backups, reconciliation, authenticated recovery/check-in, slot caps, consent/privacy controls and abuse protection.
-- Verify organiser KYC, fees, medal year/design, route approval and legal policies. Replace TEST-only fulfilment with a separately reviewed production flow; simply inserting live keys will not enable this preview.
+- Maintain reviewed migrations, durable confirmation workers, backups, reconciliation, authenticated recovery/check-in, consent/privacy controls and abuse protection. There is no overall participant cap.
+- Verify organiser KYC, fees, medal year/design, route approval and legal policies. Live fulfilment is mode-aware; simply inserting live keys without the explicit mode and enable settings does not activate checkout.
 - An optional custom domain requires trusted-host/public-origin configuration and HTTPS. Update the Razorpay webhook URL and branding URLs when changing domains.
 - After the production gate is approved, use live keys and a **new live-mode webhook secret**, configure live event subscriptions, and verify a controlled live transaction.
 
@@ -309,6 +327,6 @@ Verified on 2026-11-30: actual sandbox captures at INR 250 / size 28 and INR 300
 
 This is the user-requested interactive demo extension to Phase 1, not completion of the original scaffold or registration phases. PostgreSQL 16 is supported locally through Docker and on the paid Render deployment; SQLite remains the fallback for tests and the separate Free preview. The existing HTML preview is retained rather than prematurely migrating the public site to React.
 
-Razorpay test webhooks, TEST PDF/email generation, registration numbers, confirmed event rules/acknowledgements and a password-protected administrator workspace with cash batches and participant corrections are implemented. Live online registration/payment launch, formal versioned migrations, operational privacy/legal approval, individual admin/check-in roles, Turnstile, QR/calendar delivery and full Tamil localisation remain pending. Pledge counts remain placeholders. No overall participant cap is imposed. Do not expose simulator endpoints as a production registration service. Payment activation remains paused.
+Razorpay live/test webhooks and PDF/email generation, shared registration numbers, confirmed event rules/acknowledgements, public English/Tamil pages and a password-protected administrator workspace with cash batches and participant corrections are implemented. Formal versioned migrations, operational privacy/legal approval, individual admin/check-in roles, Turnstile and QR/calendar delivery remain operational follow-ups or future work. Pledge counts remain placeholders. No overall participant cap is imposed. Simulator writes are disabled in live mode. Deployment configuration controls whether new live payments are enabled; actual live capture/settlement and SMTP delivery require separate verification.
 
 See [design specification](docs/design.md) and [research](docs/research.md) for the larger phased plan.

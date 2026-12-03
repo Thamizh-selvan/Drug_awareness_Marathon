@@ -25,6 +25,7 @@ def pdf_text(value):
 
 
 def confirmation_pdf(config, entry, origin):
+    test_only = entry.get("test_only", True)
     output = BytesIO()
     document = canvas.Canvas(output, pagesize=(595, 842))
     document.setTitle(f"{config['event']['name_en']} - {entry['bib']}")
@@ -45,10 +46,10 @@ def confirmation_pdf(config, entry, origin):
     title.drawOn(document, 145, 760)
     document.setFillColor(colors.white)
     document.setFont("Helvetica-Bold", 13)
-    document.drawString(145, 726, "TEST MODE / NOT VALID FOR RACE ENTRY")
+    document.drawString(145, 726, "TEST MODE / NOT VALID FOR RACE ENTRY" if test_only else "RACE REGISTRATION")
     document.setFillColor(colors.HexColor("#133c33"))
     document.setFont("Helvetica-Bold", 24)
-    document.drawCentredString(297, 638, "CONFIRMED - TEST PAYMENT")
+    document.drawCentredString(297, 638, "CONFIRMED - TEST PAYMENT" if test_only else "REGISTRATION CONFIRMED")
     document.setFont("Helvetica-Bold", 48)
     document.drawCentredString(297, 562, entry["bib"])
     document.setFont("Helvetica", 12)
@@ -74,7 +75,7 @@ def confirmation_pdf(config, entry, origin):
     contacts.wrapOn(document, 499, 80)
     contacts.drawOn(document, 48, 95)
     document.setFont("Helvetica", 10)
-    document.drawString(48, 55, "No real payment collected. Organiser verification and live launch pending.")
+    document.drawString(48, 55, "No real payment collected. Organiser verification and live launch pending." if test_only else f"Payment received: INR {entry['amount_paise'] / 100:.2f}. Subject to event rules and eligibility verification.")
     document.save()
     return output.getvalue()
 
@@ -84,7 +85,7 @@ def confirmation_email(config, entry, origin):
     return templates.get_template("confirmation-email.html").render(data=config, entry=entry, origin=origin, route=config["routes"][entry["category"].lower()])
 
 
-def send_email(config, recipient, html, pdf):
+def send_email(config, recipient, html, pdf, *, test_only=True):
     host = os.getenv("SMTP_HOST", "")
     sender = os.getenv("SMTP_FROM", "")
     if not host or not sender:
@@ -92,10 +93,10 @@ def send_email(config, recipient, html, pdf):
     message = EmailMessage()
     message["From"] = sender
     message["To"] = recipient
-    message["Subject"] = f"{config['event']['name_en']} - test payment confirmed"
-    message.set_content("Your test payment is confirmed. This is not a valid race registration. Your TEST bib is attached.")
+    message["Subject"] = f"{config['event']['name_en']} - {'test payment' if test_only else 'registration'} confirmed"
+    message.set_content("Your test payment is confirmed. This is not a valid race registration. Your TEST bib is attached." if test_only else "Your payment and race registration are confirmed. Your bib is attached.")
     message.add_alternative(html, subtype="html")
-    message.add_attachment(pdf, maintype="application", subtype="pdf", filename="test-bib.pdf")
+    message.add_attachment(pdf, maintype="application", subtype="pdf", filename="test-bib.pdf" if test_only else "race-bib.pdf")
     try:
         with smtplib.SMTP(host, int(os.getenv("SMTP_PORT", "587")), timeout=10) as server:
             server.starttls(context=ssl.create_default_context())

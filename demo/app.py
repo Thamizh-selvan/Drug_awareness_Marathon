@@ -105,6 +105,9 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
             for column_name, definition in (("payment_method", "VARCHAR NOT NULL DEFAULT 'razorpay'"), ("cash_batch_id", "VARCHAR"), ("revision", "INTEGER NOT NULL DEFAULT 1")):
                 if column_name not in existing_columns:
                     connection.exec_driver_sql(f"ALTER TABLE test_registrations ADD COLUMN {column_name} {definition}")
+            for table_name in ("test_registrations", "razorpay_events", "test_refunds"):
+                if "payment_mode" not in {column["name"] for column in inspect(connection).get_columns(table_name)}:
+                    connection.exec_driver_sql(f"ALTER TABLE {table_name} ADD COLUMN payment_mode VARCHAR NOT NULL DEFAULT 'test'")
             from demo.razorpay_payments import allocate_number, entries, numbers
             if "code" not in {column["name"] for column in inspect(connection).get_columns("participant_numbers")}:
                 connection.exec_driver_sql("ALTER TABLE participant_numbers ADD COLUMN code VARCHAR")
@@ -134,6 +137,8 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
                 response = JSONResponse({"detail": "Same-origin demo requests only."}, status_code=403)
             elif request.headers.get("x-demo-request") != "1":
                 response = JSONResponse({"detail": "Missing demo request header."}, status_code=403)
+        if response is None and application.state.payment_mode == "live" and request.url.path.startswith("/api/demo/") and request.method not in {"GET", "HEAD"}:
+            response = JSONResponse({"detail": "The simulator is disabled in live mode."}, status_code=404)
         if response is None:
             response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -184,7 +189,7 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
     def health():
         with engine.connect() as connection:
             connection.exec_driver_sql("SELECT 1")
-        return {"status": "ok", "mode": "demo", "database": engine.dialect.name}
+        return {"status": "ok", "mode": "live" if application.state.payment_mode == "live" else "demo", "database": engine.dialect.name}
 
     @application.get("/api/demo/registrations")
     def my_registrations(request: Request):
@@ -287,6 +292,7 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
         return templates.get_template("wireframe.html").render(
             data=settings.public(), event=event, organiser=organiser, contacts=config["contacts"],
             copy=copy, page=page, heading=headings[page], origin=origin, structured=structured,
+            live_payments=application.state.payment_mode == "live",
         )
 
     @application.get("/routes/{filename}")

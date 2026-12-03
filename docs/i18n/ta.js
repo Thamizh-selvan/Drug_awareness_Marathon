@@ -24,6 +24,8 @@ window.tamilMessages = {
   'Direction': 'திசை'
 };
 Object.assign(window.tamilMessages, {
+  'No overall participant limit.': 'மொத்தப் பங்கேற்பாளர் எண்ணிக்கைக்கு வரம்பில்லை.',
+  'Registration records include participant and printing names, date of birth, prize division, contact and address details, category, T-shirt size, payment references, registration number and dated consent to the event rules.': 'பதிவுகளில் பங்கேற்பாளர் பெயர், அச்சிடும் பெயர், பிறந்த தேதி, பரிசுப் பிரிவு, தொடர்பு மற்றும் முகவரி விவரங்கள், ஓட்டப் பிரிவு, டி-சர்ட் அளவு, கட்டணக் குறிப்புகள், பதிவு எண் மற்றும் நிகழ்வு விதிகளுக்கான தேதியிட்ட ஒப்புதல் ஆகியவை அடங்கும்.',
   'ON THE TRACK': 'ஓட்டப்பாதையில்', 'START': 'தொடக்கம்', 'FINISH': 'நிறைவு',
   'Skip to main content': 'முக்கிய உள்ளடக்கத்திற்குச் செல்லவும்',
   'Race page sections': 'ஓட்ட நிகழ்வின் பகுதிகள்', 'Distance markers': 'தூரக் குறியீடுகள்',
@@ -224,7 +226,38 @@ for (const contact of tamilEvent.contacts) {
   window.tamilMessages[`Call ${contact.name_en}`] = `${contact.name_ta} அவர்களை அழைக்கவும்`;
   window.tamilMessages[`WhatsApp ${contact.name_en}`] = `${contact.name_ta} அவர்களுக்கு WhatsApp அனுப்பவும்`;
 }
+Object.assign(window.tamilMessages, {
+  '3K: registration': '3K: பதிவு',
+  'RACE REGISTRATION / RAZORPAY PAYMENTS': 'ஓட்டப் பதிவு / RAZORPAY கட்டணம்',
+  'Category fees and event rules apply to all registrations.': 'அனைத்துப் பதிவுகளுக்கும் பிரிவுக் கட்டணங்களும் நிகழ்வு விதிகளும் பொருந்தும்.',
+  'Race registration': 'ஓட்டப் பதிவு',
+  'Registration fee:': 'பதிவுக் கட்டணம்:',
+  'Runner name': 'பங்கேற்பாளர் பெயர்',
+  'Email': 'மின்னஞ்சல்',
+  'I consent to using the supplied participant details for registration, payment processing and event communications as described in the': 'பதிவு, கட்டணச் செயலாக்கம் மற்றும் நிகழ்வுத் தொடர்புகளுக்காக வழங்கிய பங்கேற்பாளர் விவரங்களைப் பயன்படுத்த ஒப்புக்கொள்கிறேன். விவரங்கள்:',
+  'Pay registration fee': 'பதிவுக் கட்டணத்தைச் செலுத்தவும்',
+  'Checking checkout availability...': 'கட்டண வசதி சரிபார்க்கப்படுகிறது...',
+  'Refresh payment status': 'கட்டண நிலையைப் புதுப்பிக்கவும்',
+  'Start another registration': 'மற்றொரு பதிவைத் தொடங்கவும்',
+  'Payment and race registration confirmed. Event rules and eligibility verification apply.': 'கட்டணமும் ஓட்டப் பதிவும் உறுதிப்படுத்தப்பட்டன. நிகழ்வு விதிகளும் தகுதிச் சரிபார்ப்பும் பொருந்தும்.',
+  'Download race bib PDF': 'ஓட்ட எண் அட்டை PDF பதிவிறக்கம்',
+  'Registration is confirmed only after payment verification. Event rules and the no-refund policy apply.': 'கட்டணம் சரிபார்க்கப்பட்ட பின்னரே பதிவு உறுதியாகும். நிகழ்வு விதிகளும் கட்டணத்தைத் திருப்பித் தராத கொள்கையும் பொருந்தும்.',
+  'Name, email and phone are passed to Razorpay for payment processing. Card and bank credentials are handled by Razorpay, not stored by this website.': 'கட்டணச் செயலாக்கத்திற்காக பெயர், மின்னஞ்சல் மற்றும் தொலைபேசி எண் Razorpay-க்கு அனுப்பப்படும். அட்டை மற்றும் வங்கி ரகசிய விவரங்களை Razorpay கையாளும்; இந்த இணையதளம் சேமிக்காது.',
+  'Contact the organizers below for corrections, deletion requests and questions about retention. Registration records are used for event administration and payment reconciliation.': 'திருத்தங்கள், நீக்கக் கோரிக்கைகள் மற்றும் தகவல் சேமிப்புக் காலம் குறித்த கேள்விகளுக்குக் கீழுள்ள அமைப்பாளர்களைத் தொடர்புகொள்ளவும். பதிவுகள் நிகழ்வு நிர்வாகத்திற்கும் கட்டணச் சரிபார்ப்பிற்கும் பயன்படுத்தப்படும்.',
+  'Check the participant details and consent.': 'பங்கேற்பாளர் விவரங்களையும் ஒப்புதலையும் சரிபார்க்கவும்.',
+  'Check the payment mode, category, size and consent.': 'கட்டண முறை, பிரிவு, அளவு மற்றும் ஒப்புதலைச் சரிபார்க்கவும்.',
+  'Payment pending. Your registration is confirmed only after payment verification.': 'கட்டணம் நிலுவையில் உள்ளது. கட்டணம் சரிபார்க்கப்பட்ட பின்னரே உங்கள் பதிவு உறுதியாகும்.',
+  'Payment failed. No bib is issued until payment is confirmed.': 'கட்டணம் தோல்வியடைந்தது. கட்டணம் உறுதியாகும் வரை ஓட்ட எண் அட்டை வழங்கப்படாது.',
+  'New registration. Previous entries remain saved.': 'புதிய பதிவு. முந்தைய பதிவுகள் சேமிக்கப்பட்டுள்ளன.',
+  'Registration payment through Razorpay.': 'Razorpay மூலம் பதிவுக் கட்டணம் செலுத்தலாம்.',
+  'Online registration is currently unavailable.': 'இணையப் பதிவு தற்போது கிடைக்கவில்லை.',
+  'Checkout is unavailable. Reload this page or retry later.': 'கட்டண வசதி கிடைக்கவில்லை. பக்கத்தை மீண்டும் ஏற்றவும் அல்லது பின்னர் முயற்சிக்கவும்.',
+  'This request belongs to a different payment mode. Start a new registration.': 'இந்தக் கோரிக்கை வேறு கட்டண முறையைச் சேர்ந்தது. புதிய பதிவைத் தொடங்கவும்.'
+});
+window.tamilMessages[`Organiser / merchant: ${tamilEvent.organiser.legal_name}`] = `அமைப்பாளர் / வணிகர்: ${tamilEvent.organiser.name_ta}`;
 window.tamilPatterns = [
+  [/^3K: INR (\d+), all ages; competitive prizes for under-15s only; 7K: INR (\d+), ages 15\+\. Age is measured on race day\. Under-18s need parent or guardian consent\. No overall participant limit\.$/, (_, shortFee, longFee) => `3K: ரூ. ${shortFee}, அனைத்து வயதினரும்; போட்டிப் பரிசுகள் 15 வயதுக்குக் குறைவானவர்களுக்கு மட்டும். 7K: ரூ. ${longFee}, 15 வயது மற்றும் அதற்கு மேற்பட்டவர்கள். வயது ஓட்ட நாளின் அடிப்படையில் கணக்கிடப்படும். 18 வயதுக்குக் குறைவானவர்களுக்குப் பெற்றோர் அல்லது பாதுகாவலர் ஒப்புதல் தேவை. மொத்தப் பங்கேற்பாளர் எண்ணிக்கைக்கு வரம்பில்லை.`],
+  [/^(CREATING ORDER|PENDING|CONFIRMED|FAILED|REFUNDED|PARTIALLY REFUNDED) \/ PAYMENT(.*)$/, (_, state, suffix) => `${window.siteI18n.t(state)} / கட்டணம்${suffix ? ' / PDF தயாராகிறது' : ''}`],
   [/^Enter a date on or before (.+)\.$/, (_, date) => `${date} அல்லது அதற்கு முந்தைய தேதியை உள்ளிடவும்.`],
   [/^Enter a date on or after (.+)\.$/, (_, date) => `${date} அல்லது அதற்குப் பிந்தைய தேதியை உள்ளிடவும்.`],
   [/^Enter at least (\d+) characters\.$/, (_, count) => `குறைந்தது ${count} எழுத்துகளை உள்ளிடவும்.`],

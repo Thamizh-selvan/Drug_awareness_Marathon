@@ -1,4 +1,5 @@
 (() => {
+  if (document.body.dataset.paymentMode === 'live') return;
   const form = document.getElementById('demo-form');
   const start = document.getElementById('demo-start');
   const availability = document.getElementById('demo-availability');

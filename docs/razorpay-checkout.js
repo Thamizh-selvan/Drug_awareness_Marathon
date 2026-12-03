@@ -9,8 +9,10 @@
     registrationNumber.textContent = number ? `Registration number: ${number}` : '';
     registrationNumber.hidden = !number;
   }
-  let registrationId = localStorage.getItem('test-registration-id');
-  let requestKey = localStorage.getItem('test-request-key') || crypto.randomUUID();
+  const livePage = document.body.dataset.paymentMode === 'live';
+  const storagePrefix = livePage ? 'live' : 'test';
+  let registrationId = localStorage.getItem(`${storagePrefix}-registration-id`);
+  let requestKey = localStorage.getItem(`${storagePrefix}-request-key`) || crypto.randomUUID();
   let timer;
   let attempts = 0;
   let library;
@@ -53,7 +55,7 @@
       throw new Error('The server could not be reached. Check your connection and retry.');
     }
     const data = await response.json();
-    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Check the test details and consent.');
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : (livePage ? 'Check the participant details and consent.' : 'Check the test details and consent.'));
     return data;
   }
   function loadCheckout() {
@@ -77,7 +79,7 @@
       if (current !== statusRequest || identifier !== registrationId) return;
       showNumber(result.registration_number);
       confirmation.hidden = result.status !== 'CONFIRMED';
-      status.textContent = `${result.status.replaceAll('_', ' ')} / TEST MODE`;
+      status.textContent = `${result.status.replaceAll('_', ' ')} / ${result.test_only === false ? 'PAYMENT' : 'TEST MODE'}`;
       refresh.hidden = false;
       if (result.status === 'CONFIRMED') {
         document.getElementById('test-bib-number').textContent = result.bib;
@@ -95,7 +97,7 @@
     if (!ready || !form.reportValidity()) return;
     submit.disabled = true; confirmation.hidden = true;
     document.getElementById('test-new').disabled = true;
-    localStorage.setItem('test-request-key', requestKey);
+    localStorage.setItem(`${storagePrefix}-request-key`, requestKey);
     try {
       await loadCheckout();
       const order = await api('/api/registrations', { method: 'POST', body: JSON.stringify({
@@ -108,17 +110,17 @@
         guardian_consent: requiresGuardian() && form.elements.namedItem('test-consent').checked,
         ...Object.fromEntries(['area_name', 'post', 'taluk', 'district', 'pincode'].map(field => [field, form.elements.namedItem(`test-${field}`).value.trim()])),
         category: form.elements.namedItem('test-category').value, shirt_size: form.elements.namedItem('test-shirt').value,
-        request_key: requestKey, test_only: form.elements.namedItem('test-consent').checked
+        request_key: requestKey, test_only: paymentConfig.test_only !== false
       }) });
-      registrationId = order.id; localStorage.setItem('test-registration-id', registrationId);
+      registrationId = order.id; localStorage.setItem(`${storagePrefix}-registration-id`, registrationId);
       showNumber(order.registration_number);
-      if (order.status === 'CONFIRMED') { await checkStatus(); return; }
-      status.textContent = 'Pending test payment. Confirmation requires a verified server webhook.';
+      if (['CONFIRMED', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(order.status)) { await checkStatus(); return; }
+      status.textContent = livePage ? 'Payment pending. Your registration is confirmed only after payment verification.' : 'Pending test payment. Confirmation requires a verified server webhook.';
       const checkout = new window.Razorpay({ ...order.checkout,
         config: { ...order.checkout.config, display: { ...order.checkout.config?.display, language: window.siteI18n.language === 'ta' ? 'tam' : 'en' } },
         handler: () => { attempts = 0; checkStatus(); }, modal: { ondismiss: () => { attempts = 0; checkStatus(); } }, theme: { color: '#133c33' }
       });
-      checkout.on('payment.failed', () => { status.textContent = 'Test payment failed. No bib is issued until a payment is captured.'; });
+      checkout.on('payment.failed', () => { status.textContent = livePage ? 'Payment failed. No bib is issued until payment is confirmed.' : 'Test payment failed. No bib is issued until a payment is captured.'; });
       checkout.open(); refresh.hidden = false;
     } catch (error) { status.textContent = error.message; }
     finally { submit.disabled = !ready; document.getElementById('test-new').disabled = false; }
@@ -127,23 +129,24 @@
   document.getElementById('test-new').addEventListener('click', () => {
     clearTimeout(timer); registrationId = null; requestKey = crypto.randomUUID();
     statusRequest++;
-    localStorage.removeItem('test-registration-id'); localStorage.removeItem('test-request-key');
+    localStorage.removeItem(`${storagePrefix}-registration-id`); localStorage.removeItem(`${storagePrefix}-request-key`);
     confirmation.hidden = true; refresh.hidden = true; form.reset();
     updateParticipantRules();
     showNumber(null);
     updateAmount();
-    status.textContent = 'New test. Previous entries remain saved for this browser session.';
+    status.textContent = livePage ? 'New registration. Previous entries remain saved.' : 'New test. Previous entries remain saved for this browser session.';
   });
   async function initialize() {
     try {
       await api('/api/demo/config');
       const config = await api('/api/payments/config');
+      if ((config.test_only === false) !== livePage) throw new Error('Payment mode changed. Reload this page.');
       ready = config.enabled; submit.disabled = !ready;
       paymentConfig = config;
       updateAmount();
-      status.textContent = ready ? 'Razorpay TEST mode. No real payment or valid race entry.' : 'Razorpay test checkout is awaiting configuration.';
+      status.textContent = livePage ? (ready ? 'Registration payment through Razorpay.' : 'Online registration is currently unavailable.') : (ready ? 'Razorpay TEST mode. No real payment or valid race entry.' : 'Razorpay test checkout is awaiting configuration.');
       if (registrationId) await checkStatus();
-    } catch { status.textContent = 'Test checkout is unavailable. Please retry later.'; }
+    } catch { ready = false; submit.disabled = true; status.textContent = livePage ? 'Checkout is unavailable. Reload this page or retry later.' : 'Test checkout is unavailable. Please retry later.'; }
   }
   initialize();
 })();

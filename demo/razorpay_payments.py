@@ -65,6 +65,7 @@ entries = Table(
     Column("payment_id", String, unique=True), Column("status", String, nullable=False),
     Column("bib_number", Integer, unique=True), Column("created_at", String, nullable=False),
     Column("payment_method", String, nullable=False, server_default="razorpay"),
+    Column("payment_mode", String, nullable=False, server_default="test"),
     Column("group_name", String, nullable=False, server_default=""),
     Column("receipt_reference", String, nullable=False, server_default=""),
     Column("cash_batch_id", String, nullable=True),
@@ -72,8 +73,8 @@ entries = Table(
     UniqueConstraint("owner_hash", "request_key"),
 )
 bibs = Table("test_bib_sequence", payment_metadata, Column("id", Integer, primary_key=True, autoincrement=True), Column("registration_id", String, unique=True, nullable=False))
-events = Table("razorpay_events", payment_metadata, Column("id", String, primary_key=True), Column("body_hash", String, nullable=False), Column("event_type", String, nullable=False), Column("outcome", String, nullable=False))
-refunds = Table("test_refunds", payment_metadata, Column("id", String, primary_key=True), Column("payment_id", String, nullable=False), Column("amount", Integer, nullable=False))
+events = Table("razorpay_events", payment_metadata, Column("id", String, primary_key=True), Column("body_hash", String, nullable=False), Column("event_type", String, nullable=False), Column("outcome", String, nullable=False), Column("payment_mode", String, nullable=False, server_default="test"))
+refunds = Table("test_refunds", payment_metadata, Column("id", String, primary_key=True), Column("payment_id", String, nullable=False), Column("amount", Integer, nullable=False), Column("payment_mode", String, nullable=False, server_default="test"))
 jobs = Table("confirmation_jobs", payment_metadata, Column("registration_id", String, primary_key=True), Column("pdf", LargeBinary), Column("email_html", String), Column("email_state", String, nullable=False, default="pending"))
 logger = logging.getLogger("event.payments")
 
@@ -142,15 +143,18 @@ def validate_eligibility(participant, config):
 
 class Registration(ParticipantDetails):
     request_key: UUID
-    test_only: bool
+    test_only: bool = Field(strict=True)
 
 
 def install_payments(application, engine, config, origin, owner_hash, limiter):
     key_id = os.getenv("RAZORPAY_KEY_ID", "")
     key_secret = os.getenv("RAZORPAY_KEY_SECRET", "")
     webhook_secret = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
-    enabled = bool(key_id.startswith("rzp_test_") and key_secret and webhook_secret)
-    client = razorpay.Client(auth=(key_id, key_secret)) if enabled else None
+    payment_mode = os.getenv("RAZORPAY_MODE", "test")
+    configured = bool(payment_mode in {"test", "live"} and key_id.startswith(f"rzp_{payment_mode}_") and key_secret and webhook_secret)
+    enabled = configured and (payment_mode == "test" or os.getenv("RAZORPAY_LIVE_ENABLED", "false") == "true")
+    client = razorpay.Client(auth=(key_id, key_secret)) if configured else None
+    application.state.payment_mode = payment_mode
     amounts = {category["id"]: category["fee_inr"] * 100 for category in config["categories"]}
     if any(not isinstance(amount, int) or not 100 <= amount <= 1000000 for amount in amounts.values()):
         raise ValueError("Category fees must be between INR 1 and INR 10,000.")
@@ -158,9 +162,10 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
     def public(entry):
         with engine.connect() as connection:
             number = connection.scalar(select(numbers.c.code).where(numbers.c.registration_id == entry["id"]))
-        return {"id": entry["id"], "name": entry["name"], "category": entry["category"].upper(), "status": entry["status"], "test_only": True,
+        test_only = entry["payment_mode"] != "live"
+        return {"id": entry["id"], "name": entry["name"], "category": entry["category"].upper(), "status": entry["status"], "test_only": test_only,
                 "registration_number": number,
-                "bib": f"TEST-{entry['bib_number']:06d}" if entry["bib_number"] else None,
+            "bib": (f"TEST-{entry['bib_number']:06d}" if test_only else number) if entry["bib_number"] else None,
                 "amount_paise": entry["amount_paise"], "currency": entry["currency"]}
 
     def owned(connection, identifier, request):
@@ -188,7 +193,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
                 claimed = connection.execute(update(jobs).where(jobs.c.registration_id == identifier, jobs.c.email_state == "pending").values(email_state="sending")).rowcount
                 job = connection.execute(select(jobs).where(jobs.c.registration_id == identifier)).mappings().one()
             if claimed:
-                state = send_email(config, entry["email"], job["email_html"], job["pdf"])
+                state = send_email(config, entry["email"], job["email_html"], job["pdf"], test_only=entry["payment_mode"] != "live")
                 with engine.begin() as connection:
                     connection.execute(update(jobs).where(jobs.c.registration_id == identifier).values(email_state=state))
         except Exception:
@@ -196,15 +201,15 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
 
     @application.get("/api/payments/config")
     def payment_config():
-        return {"enabled": enabled, "test_only": True, "amount_paise": amounts["3k"], "amounts_paise": amounts, "currency": "INR"}
+        return {"enabled": enabled, "test_only": payment_mode != "live", "mode": payment_mode, "amount_paise": amounts["3k"], "amounts_paise": amounts, "currency": "INR"}
 
     @application.post("/api/registrations", status_code=201)
     @limiter.shared_limit("60/minute", scope="demo-writes")
     def register(payload: Registration, request: Request):
         if not enabled:
-            raise HTTPException(503, "Razorpay test checkout is not configured.")
-        if payload.test_only is not True or payload.category not in config["routes"] or payload.shirt_size not in config["registration"]["tshirt_sizes"]:
-            raise HTTPException(422, "Choose a valid test category, size and consent.")
+            raise HTTPException(503, "Razorpay test checkout is not configured." if payment_mode == "test" else "Online registration is currently unavailable.")
+        if payload.test_only != (payment_mode == "test") or payload.category not in config["routes"] or payload.shirt_size not in config["registration"]["tshirt_sizes"]:
+            raise HTTPException(422, "Check the payment mode, category, size and consent.")
         validate_eligibility(payload, config)
         amount = amounts[payload.category]
         owner = owner_hash(request)
@@ -212,6 +217,8 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
             serialize_writes(connection)
             entry = connection.execute(select(entries).where(entries.c.owner_hash == owner, entries.c.request_key == str(payload.request_key))).mappings().first()
             if entry:
+                if entry["payment_mode"] != payment_mode:
+                    raise HTTPException(409, "This request belongs to a different payment mode. Start a new registration.")
                 if any(entry[field] != value for field, value in payload.model_dump(mode="json", exclude={"request_key", "test_only"}).items()):
                     raise HTTPException(409, "Request key already used with different details.")
                 if not entry["order_id"]:
@@ -220,7 +227,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
                 identifier = str(uuid4())
                 now = datetime.now(timezone.utc).isoformat()
                 details = payload.model_dump(mode="json", exclude={"request_key", "test_only"})
-                connection.execute(insert(entries).values(**details, id=identifier, owner_hash=owner, request_key=str(payload.request_key), amount_paise=amount, currency="INR", status="CREATING_ORDER", created_at=now, policy_version=POLICY_VERSION, policy_accepted_at=now))
+                connection.execute(insert(entries).values(**details, id=identifier, owner_hash=owner, request_key=str(payload.request_key), payment_mode=payment_mode, amount_paise=amount, currency="INR", status="CREATING_ORDER", created_at=now, policy_version=POLICY_VERSION, policy_accepted_at=now))
                 entry = connection.execute(select(entries).where(entries.c.id == identifier)).mappings().one()
                 allocate_number(connection, identifier)
             entry = dict(entry)
@@ -259,8 +266,8 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
 
     @application.post("/api/webhooks/razorpay")
     async def webhook(request: Request, background: BackgroundTasks):
-        if not enabled:
-            raise HTTPException(503, "Test webhook is not configured.")
+        if not configured:
+            raise HTTPException(503, "Payment webhook is not configured.")
         raw = bytearray()
         async for chunk in request.stream():
             raw.extend(chunk)
@@ -290,7 +297,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
             serialize_writes(connection)
             previous = connection.execute(select(events).where(events.c.id == event_id)).mappings().first()
             if previous:
-                if previous["body_hash"] != digest:
+                if previous["body_hash"] != digest or previous["payment_mode"] != payment_mode:
                     raise HTTPException(409, "Event ID collision.")
                 logger.info("webhook outcome=duplicate")
                 return {"status": "duplicate"}
@@ -298,7 +305,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
             if event_type in {"payment.captured", "payment.failed", "order.paid"}:
                 order_id = payment.get("order_id")
                 entry = connection.execute(select(entries).where(entries.c.order_id == order_id)).mappings().first() if isinstance(order_id, str) and order_id.startswith("order_") else None
-                if entry and payment.get("amount") == entry["amount_paise"] and payment.get("currency") == entry["currency"] and str(payment.get("id", "")).startswith("pay_"):
+                if entry and entry["payment_mode"] == payment_mode and payment.get("amount") == entry["amount_paise"] and payment.get("currency") == entry["currency"] and str(payment.get("id", "")).startswith("pay_"):
                     identifier = entry["id"]
                     if event_type == "payment.failed" and entry["status"] in {"PENDING", "FAILED"}:
                         connection.execute(update(entries).where(entries.c.id == identifier).values(status="FAILED"))
@@ -307,7 +314,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
                         number = entry["bib_number"]
                         if number is None:
                             number = connection.execute(insert(bibs).values(registration_id=identifier)).inserted_primary_key[0]
-                        refunded = connection.scalar(select(func.coalesce(func.sum(refunds.c.amount), 0)).where(refunds.c.payment_id == payment["id"]))
+                        refunded = connection.scalar(select(func.coalesce(func.sum(refunds.c.amount), 0)).where(refunds.c.payment_id == payment["id"], refunds.c.payment_mode == payment_mode))
                         state = "REFUNDED" if refunded >= entry["amount_paise"] else "PARTIALLY_REFUNDED" if refunded else "CONFIRMED"
                         connection.execute(update(entries).where(entries.c.id == identifier).values(status=state, payment_id=payment["id"], bib_number=number))
                         if state == "CONFIRMED":
@@ -321,16 +328,16 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
                 if not (str(refund.get("id", "")).startswith("rfnd_") and str(refund.get("payment_id", "")).startswith("pay_") and isinstance(refund.get("amount"), int) and refund["amount"] > 0 and refund.get("status") == "processed"):
                     raise HTTPException(400, "Invalid refund event.")
                 if not connection.scalar(select(refunds.c.id).where(refunds.c.id == refund["id"])):
-                    connection.execute(insert(refunds).values(id=refund["id"], payment_id=refund["payment_id"], amount=refund["amount"]))
+                    connection.execute(insert(refunds).values(id=refund["id"], payment_id=refund["payment_id"], amount=refund["amount"], payment_mode=payment_mode))
                 entry = connection.execute(select(entries).where(entries.c.payment_id == refund["payment_id"])).mappings().first()
-                if entry:
-                    refunded = connection.scalar(select(func.sum(refunds.c.amount)).where(refunds.c.payment_id == refund["payment_id"]))
+                if entry and entry["payment_mode"] == payment_mode:
+                    refunded = connection.scalar(select(func.sum(refunds.c.amount)).where(refunds.c.payment_id == refund["payment_id"], refunds.c.payment_mode == payment_mode))
                     state = "REFUNDED" if refunded >= entry["amount_paise"] else "PARTIALLY_REFUNDED"
                     connection.execute(update(entries).where(entries.c.id == entry["id"]).values(status=state))
                     outcome = state.lower()
                 else:
                     outcome = "refund_saved_before_capture"
-            connection.execute(insert(events).values(id=event_id, body_hash=digest, event_type=event_type[:80] if event_type in {"payment.captured", "payment.failed", "order.paid", "refund.processed"} else "unsupported", outcome=outcome))
+            connection.execute(insert(events).values(id=event_id, body_hash=digest, payment_mode=payment_mode, event_type=event_type[:80] if event_type in {"payment.captured", "payment.failed", "order.paid", "refund.processed"} else "unsupported", outcome=outcome))
         if job_id:
             background.add_task(fulfil, job_id)
         safe_type = event_type if event_type in {"payment.captured", "payment.failed", "order.paid", "refund.processed"} else "unsupported"

@@ -4,6 +4,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+/rzp-key*.csv
 *.sqlite3
 *.sqlite3-shm
 *.sqlite3-wal

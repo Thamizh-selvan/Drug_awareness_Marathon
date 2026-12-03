@@ -301,12 +301,13 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                 connection.execute(insert(audit).values(action="participant_updated", record_id=str(identifier), credential=session["credential"], fields=json.dumps(changed), created_at=datetime.now(timezone.utc).isoformat()))
         return {"id": str(identifier), "revision": current["revision"] + bool(changed)}
 
-    refund_totals = select(refunds.c.payment_id, func.sum(refunds.c.amount).label("refunded_paise")).group_by(refunds.c.payment_id).subquery()
+    refund_totals = select(refunds.c.payment_id, refunds.c.payment_mode, func.sum(refunds.c.amount).label("refunded_paise")).group_by(refunds.c.payment_id, refunds.c.payment_mode).subquery()
     combined = union_all(
         select(
             entries.c.id, entries.c.payment_method.label("source"), entries.c.name, entries.c.email, entries.c.phone,
+            entries.c.payment_mode,
             entries.c.category, entries.c.shirt_size, entries.c.amount_paise, entries.c.currency, entries.c.status,
-            case((entries.c.bib_number.is_not(None), literal("TEST-") + padded_number(entries.c.bib_number, 6)), else_=None).label("bib"),
+            case((entries.c.bib_number.is_not(None) & (entries.c.payment_mode == "live"), select(numbers.c.code).where(numbers.c.registration_id == entries.c.id).scalar_subquery()), (entries.c.bib_number.is_not(None), literal("TEST-") + padded_number(entries.c.bib_number, 6)), else_=None).label("bib"),
             entries.c.created_at, entries.c.order_id, entries.c.payment_id,
             func.coalesce(refund_totals.c.refunded_paise, 0).label("refunded_paise"),
             case((entries.c.payment_method == "cash", "not_applicable"), else_=func.coalesce(jobs.c.email_state, "pending")).label("email_status"),
@@ -315,9 +316,10 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             entries.c.group_name, entries.c.receipt_reference, entries.c.cash_batch_id, entries.c.revision,
             entries.c.tshirt_name, entries.c.date_of_birth, entries.c.prize_division, entries.c.policy_version, entries.c.policy_accepted_at,
             *(entries.c[field] for field in ACKNOWLEDGEMENTS),
-        ).outerjoin(jobs, jobs.c.registration_id == entries.c.id).outerjoin(refund_totals, refund_totals.c.payment_id == entries.c.payment_id),
+        ).outerjoin(jobs, jobs.c.registration_id == entries.c.id).outerjoin(refund_totals, (refund_totals.c.payment_id == entries.c.payment_id) & (refund_totals.c.payment_mode == entries.c.payment_mode)),
         select(
             demo_entries.c.id, literal("simulator").label("source"), demo_entries.c.name, literal("").label("email"), demo_entries.c.phone,
+            literal("simulator").label("payment_mode"),
             demo_entries.c.category, demo_entries.c.shirt_size, demo_payments.c.amount_paise, demo_payments.c.currency, func.upper(demo_payments.c.status).label("status"),
             case((demo_payments.c.status == "success", literal("DEMO-") + padded_number(demo_payments.c.id, 6)), else_=None).label("bib"),
             demo_entries.c.created_at, literal(None).label("order_id"), literal(None).label("payment_id"),

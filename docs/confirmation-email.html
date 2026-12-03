@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>{{ data.event.name_en }} confirmation</title></head><body>
 <header><img src="{{ origin }}{{ data.organiser.logo }}" alt="{{ data.organiser.logo_alt_en }}" width="64" height="64" style="border-radius:50%;border:3px solid white"><h1>{{ data.event.name_en }}</h1></header>
-<h2>Test payment confirmed</h2><p>{{ entry.name }}: {{ entry.bib }}</p><p>TEST MODE. Not valid for race entry. No real payment collected.</p>
+<h2>{{ 'Test payment confirmed' if entry.test_only|default(true) else 'Race registration confirmed' }}</h2><p>{{ entry.name }}: {{ entry.bib }}</p><p>{% if entry.test_only|default(true) %}TEST MODE. Not valid for race entry. No real payment collected.{% else %}Your payment of INR {{ '%.2f'|format(entry.amount_paise / 100) }} and race registration are confirmed, subject to event rules and eligibility verification.{% endif %}</p>
 <p>Registration number: {{ entry.registration_number }}</p>
 <p>{{ entry.category|upper }}: {{ '%.1f'|format(route.distance_m / 1000) }} km loop</p><p>{{ data.event.date }} / Asia/Kolkata</p>
 <p><a href="https://www.openstreetmap.org/?mlat={{ route.start_finish.lat }}&mlon={{ route.start_finish.lng }}#map=17/{{ route.start_finish.lat }}/{{ route.start_finish.lng }}">Start &amp; finish: School ground (map link)</a></p>

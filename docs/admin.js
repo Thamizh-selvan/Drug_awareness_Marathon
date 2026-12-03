@@ -96,7 +96,7 @@
       const row = document.createElement('tr');
       const participant = cell(row, '');
       const name = document.createElement('strong'); name.textContent = item.name;
-      const source = document.createElement('small'); source.textContent = [item.registration_number, item.source === 'cash' ? 'Paid by cash' : item.source === 'razorpay' ? 'Razorpay test' : 'Simulator'].filter(Boolean).join(' / ');
+      const source = document.createElement('small'); source.textContent = [item.registration_number, item.source === 'cash' ? 'Paid by cash' : item.source === 'razorpay' ? (item.payment_mode === 'live' ? 'Razorpay live' : 'Razorpay test') : 'Simulator'].filter(Boolean).join(' / ');
       participant.append(name, source);
       const contact = cell(row, item.phone || '-');
       const email = document.createElement('small'); email.textContent = item.email; contact.append(email);
