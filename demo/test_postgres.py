@@ -65,7 +65,7 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     assert cash.json()["participants"][0]["registration_number"] == "AK 260001"
     assert client.post("/api/admin/cash-registrations", json=payload).json() == cash.json()
     order, online_payload = register(client)
-    assert order["registration_number"] == "AK 260053"
+    assert order["registration_number"] is None
     corrected_online = {**online_payload, "phone": "+919000090001", "tshirt_name": "  Corrected Runner  "}
     correction = client.patch(f"/api/registrations/{order['id']}", json=corrected_online)
     assert correction.status_code == 200
@@ -77,6 +77,7 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     assert deliver(client, secret, payment_event(order), "evt_postgres").json()["status"] == "duplicate"
     confirmed = client.get(f"/api/registrations/{order['id']}").json()
     assert confirmed["status"] == "CONFIRMED" and confirmed["pdf_ready"]
+    assert confirmed["registration_number"] == "AK 260053"
     assert client.get(f"/api/registrations/{order['id']}/bib.pdf").content.startswith(b"%PDF")
     listed = client.get("/api/admin/registrations", params={"query": "AK 260053"}).json()
     assert listed["total"] == 1 and listed["items"][0]["bib"] == "TEST-000001"
@@ -107,7 +108,8 @@ def test_postgres_correction_and_capture_keep_one_registration(postgres_site):
         assert response.json()["checkout"]["order_id"] == order["checkout"]["order_id"]
     confirmed = client.get(f"/api/registrations/{order['id']}").json()
     assert confirmed["status"] == "CONFIRMED"
-    assert confirmed["registration_number"] == order["registration_number"]
+    assert order["registration_number"] is None
+    assert confirmed["registration_number"] == "AK 260001"
     assert client.patch(f"/api/registrations/{order['id']}", json={**payload, "name": "After capture"}).status_code == 409
     assert gateway.order.create.call_count == 1
     with engine.connect() as connection:
@@ -140,22 +142,26 @@ def test_postgres_concurrency_and_large_number_format(postgres_site):
 def test_postgres_admin_and_online_share_one_sequence_and_reject_duplicates(postgres_site, previous_number):
     from sqlalchemy.exc import IntegrityError
 
-    client, _, _, engine = postgres_site
+    client, _, secret, engine = postgres_site
     if previous_number:
         with engine.begin() as connection:
             connection.exec_driver_sql("SELECT setval(pg_get_serial_sequence('participant_numbers', 'id'), %s, true)", (previous_number,))
     payload = cash_payload()
+    order, online_payload = register(client)
+    assert order["registration_number"] is None
     with ThreadPoolExecutor(max_workers=2) as pool:
         cash_future = pool.submit(client.post, "/api/admin/cash-registrations", json=payload)
-        online_future = pool.submit(register, client)
+        online_future = pool.submit(deliver, client, secret, payment_event(order))
         cash = cash_future.result()
-        order, online_payload = online_future.result()
+        assert online_future.result().json()["outcome"] == "confirmed"
     assert cash.status_code == 201
     cash_number = cash.json()["participants"][0]["registration_number"]
+    online_number = client.get(f"/api/registrations/{order['id']}").json()["registration_number"]
     first_number = previous_number + 2 if previous_number else 1
-    assert {cash_number, order["registration_number"]} == {f"AK 26{first_number:04d}", f"AK 26{first_number + 1:04d}"}
+    assert {cash_number, online_number} == {f"AK 26{first_number:04d}", f"AK 26{first_number + 1:04d}"}
     assert client.post("/api/admin/cash-registrations", json=payload).json() == cash.json()
-    assert client.post("/api/registrations", json=online_payload).json()["registration_number"] == order["registration_number"]
+    assert client.post("/api/registrations", json=online_payload).json()["registration_number"] == online_number
+    assert deliver(client, secret, payment_event(order)).json()["outcome"] == "confirmed"
     for duplicate in (cash_number, cash_number.replace(" ", "")):
         with pytest.raises(IntegrityError):
             with engine.begin() as connection:

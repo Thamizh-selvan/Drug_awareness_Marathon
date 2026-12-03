@@ -115,7 +115,7 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
                 connection.execute(update(numbers).where(numbers.c.id == existing["id"]).values(code=f"AK26{existing['id']:04d}"))
             connection.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS participant_number_code_unique ON participant_numbers (code)")
             connection.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS participant_number_normalized_unique ON participant_numbers (replace(code, ' ', ''))")
-            previous = connection.execute(select(entries.c.id).outerjoin(numbers, numbers.c.registration_id == entries.c.id).where(numbers.c.id.is_(None)).order_by(entries.c.created_at, entries.c.id)).scalars().all()
+            previous = connection.execute(select(entries.c.id).outerjoin(numbers, numbers.c.registration_id == entries.c.id).where(numbers.c.id.is_(None), entries.c.status.in_(["CONFIRMED", "PAID_CASH"])).order_by(entries.c.created_at, entries.c.id)).scalars().all()
             for identifier in previous:
                 allocate_number(connection, identifier, legacy=True)
         yield

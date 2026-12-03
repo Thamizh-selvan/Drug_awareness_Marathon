@@ -5,9 +5,9 @@
   const confirmation = document.getElementById('test-confirmation');
   const refresh = document.getElementById('test-refresh');
   const registrationNumber = document.getElementById('test-registration-number');
-  function showNumber(number) {
-    registrationNumber.textContent = number ? `Registration number: ${number}` : '';
-    registrationNumber.hidden = !number;
+  function showNumber(number, reference = null) {
+    registrationNumber.textContent = number ? `Registration number: ${number}` : reference ? `Registration reference: ${reference}` : '';
+    registrationNumber.hidden = !number && !reference;
   }
   const livePage = document.body.dataset.paymentMode === 'live';
   const storagePrefix = livePage ? 'live' : 'test';
@@ -79,7 +79,7 @@
     try {
       const result = await api(`/api/registrations/${identifier}`);
       if (current !== statusRequest || identifier !== registrationId) return;
-      showNumber(result.registration_number);
+      showNumber(result.registration_number, identifier);
       confirmation.hidden = result.status !== 'CONFIRMED';
       status.textContent = `${result.status.replaceAll('_', ' ')} / ${result.test_only === false ? 'PAYMENT' : 'TEST MODE'}`;
       refresh.hidden = false;
@@ -126,7 +126,7 @@
         order = await api(`/api/registrations/${encodeURIComponent(registrationId)}`, { method: 'PATCH', body });
       }
       registrationId = order.id; localStorage.setItem(`${storagePrefix}-registration-id`, registrationId);
-      showNumber(order.registration_number);
+      showNumber(order.registration_number, registrationId);
       if (['CONFIRMED', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(order.status)) { await checkStatus(); return; }
       status.textContent = livePage ? 'Payment pending. Your registration is confirmed only after payment verification.' : 'Pending test payment. Confirmation requires a verified server webhook.';
       const display = order.checkout.config?.display || {};

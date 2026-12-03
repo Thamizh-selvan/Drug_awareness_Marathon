@@ -93,7 +93,7 @@ def test_live_registration_requires_capture_and_preserves_numbers(payment_site):
     assert client.get("/api/payments/config").json()["test_only"] is False
     order, payload = register(client)
     assert order["test_only"] is False and order["bib"] is None
-    assert order["registration_number"] == "AK 260001"
+    assert order["registration_number"] is None
     assert client.post("/api/registrations", json={**payload, "test_only": True}).status_code == 422
     assert client.post("/api/registrations", json={**payload, "test_only": "false"}).status_code == 422
     assert client.post("/api/registrations", json=payload).json()["id"] == order["id"]
@@ -156,7 +156,7 @@ def test_orders_are_server_owned_and_idempotent(payment_site):
     order, payload = register(client)
     again = client.post("/api/registrations", json=payload)
     assert again.json()["id"] == order["id"]
-    assert again.json()["registration_number"] == order["registration_number"] == "AK 260001"
+    assert again.json()["registration_number"] is order["registration_number"] is None
     assert gateway.order.create.call_count == 1
     assert gateway.order.create.call_args.args[0]["amount"] == 25000
     assert client.post("/api/registrations", json={**payload, "name": "Other Runner"}).status_code == 409
@@ -256,15 +256,68 @@ def test_address_is_required_stored_and_bound_to_request(payment_site):
     assert client.post("/api/registrations", json={**payload, "category": "7k", "date_of_birth": "2011-12-28", "guardian_consent": True}).status_code == 422
 
 
-def test_registration_numbers_are_unique_before_payment(payment_site):
-    client, gateway, _, _, _ = payment_site
+@pytest.mark.parametrize("payment_site", ["test", "live"], indirect=True)
+def test_registration_numbers_are_assigned_only_after_capture(payment_site):
+    from demo.razorpay_payments import numbers
+
+    client, gateway, secret, _, database = payment_site
     first, _ = register(client)
     gateway.order.create.return_value["id"] = "order_" + token_hex(8)
     second, _ = register(client)
-    assert first["registration_number"] == "AK 260001"
-    assert second["registration_number"] == "AK 260002"
+    assert first["registration_number"] is None
+    assert second["registration_number"] is None
     assert first["status"] == second["status"] == "PENDING"
     assert first["bib"] is None
+    assert deliver(client, secret, payment_event(first, "payment.failed")).json()["outcome"] == "failed"
+    with TestClient(create_app(database)):
+        pass
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(numbers)) == 0
+    captured = payment_event(second)
+    assert deliver(client, secret, captured, "evt_second_captured").json()["outcome"] == "confirmed"
+    assert deliver(client, secret, captured, "evt_second_captured").json()["status"] == "duplicate"
+    assert deliver(client, secret, captured).json()["outcome"] == "confirmed"
+    assert client.get(f"/api/registrations/{second['id']}").json()["registration_number"] == "AK 260001"
+    first_capture = payment_event(first)
+    first_capture["payload"]["payment"]["entity"]["id"] = "pay_first_fixture"
+    assert deliver(client, secret, first_capture).json()["outcome"] == "confirmed"
+    assert client.get(f"/api/registrations/{first['id']}").json()["registration_number"] == "AK 260002"
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(numbers)) == 2
+    engine.dispose()
+
+
+@pytest.mark.parametrize(("code", "state"), [
+    ("AK260005", "PENDING"), ("AK 260005", "FAILED"), ("AK 260009", "PENDING"),
+    ("AK 260005", "CONFIRMED"), ("AK 260005", "REFUNDED"),
+])
+def test_existing_numbers_survive_restart_and_payment(payment_site, code, state):
+    from demo.razorpay_payments import numbers
+
+    client, gateway, secret, _, database = payment_site
+    order, payload = register(client)
+    old_number = int(code[-4:])
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        connection.execute(numbers.insert().values(id=old_number, registration_id=order["id"], code=code))
+        connection.execute(entries.update().where(entries.c.id == order["id"]).values(status=state))
+    with TestClient(create_app(database)):
+        pass
+    assert client.post("/api/registrations", json=payload).json()["registration_number"] == code
+    if state in {"PENDING", "FAILED"}:
+        assert deliver(client, secret, payment_event(order)).json()["outcome"] == "confirmed"
+    assert client.get(f"/api/registrations/{order['id']}").json()["registration_number"] == code
+    gateway.order.create.return_value["id"] = "order_" + token_hex(8)
+    new_order, _ = register(client)
+    assert new_order["registration_number"] is None
+    capture = payment_event(new_order)
+    capture["payload"]["payment"]["entity"]["id"] = "pay_new_fixture"
+    assert deliver(client, secret, capture).json()["outcome"] == "confirmed"
+    assert client.get(f"/api/registrations/{new_order['id']}").json()["registration_number"] == f"AK 26{old_number + 1:04d}"
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(numbers)) == 2
+    engine.dispose()
 
 
 def test_online_registration_has_no_thousand_entry_limit(payment_site):
@@ -357,13 +410,16 @@ def test_failed_retry_and_late_failure_do_not_downgrade_capture(payment_site):
 
 
 def test_refund_before_capture_and_duplicate_refund(payment_site):
-    client, _, secret, _, _ = payment_site
+    client, _, secret, _, database = payment_site
     order, _ = register(client)
     event = {"event": "refund.processed", "payload": {"refund": {"entity": {"id": "rfnd_fixture", "payment_id": "pay_test_fixture", "amount": 25000, "status": "processed"}}}}
     assert deliver(client, secret, event).status_code == 200
     assert deliver(client, secret, event).status_code == 200
     deliver(client, secret, payment_event(order))
     assert client.get(f"/api/registrations/{order['id']}").json()["status"] == "REFUNDED"
+    with TestClient(create_app(database)):
+        pass
+    assert client.get(f"/api/registrations/{order['id']}").json()["registration_number"] is None
     assert client.get(f"/api/registrations/{order['id']}/bib.pdf").status_code == 409
 
 
@@ -392,15 +448,23 @@ def test_partial_refunds_do_not_double_count(payment_site):
     event["payload"]["refund"]["entity"]["id"] = "rfnd_remainder"
     deliver(client, secret, event)
     assert client.get(f"/api/registrations/{order['id']}").json()["status"] == "REFUNDED"
+    assert client.get(f"/api/registrations/{order['id']}").json()["registration_number"] == "AK 260001"
 
 
 def test_missing_order_cannot_confirm_unfinished_order(payment_site):
-    client, gateway, secret, _, _ = payment_site
+    client, gateway, secret, _, database = payment_site
     gateway.order.create.side_effect = TimeoutError()
     payload = {"name": "Demo Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, **PARTICIPANT_RULES, "category": "3k", "shirt_size": "28", "request_key": str(uuid4()), "test_only": True}
     assert client.post("/api/registrations", json=payload).status_code == 502
     event = {"event": "payment.captured", "payload": {"payment": {"entity": {"id": "pay_without_order", "order_id": None, "amount": 25000, "currency": "INR", "status": "captured"}}}}
     assert deliver(client, secret, event).json()["outcome"] == "unmatched_order_or_amount"
+    with TestClient(create_app(database)):
+        pass
+    from demo.razorpay_payments import numbers
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(numbers)) == 0
+    engine.dispose()
 
 
 def test_phone_and_numeric_shirt_validation(payment_site):

@@ -226,7 +226,6 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
                 details = payload.model_dump(mode="json", exclude={"request_key", "test_only"})
                 connection.execute(insert(entries).values(**details, id=identifier, owner_hash=owner, request_key=str(payload.request_key), payment_mode=payment_mode, amount_paise=amount, currency="INR", status="CREATING_ORDER", created_at=now, policy_version=POLICY_VERSION, policy_accepted_at=now))
                 entry = connection.execute(select(entries).where(entries.c.id == identifier)).mappings().one()
-                allocate_number(connection, identifier)
             entry = dict(entry)
         if not entry["order_id"]:
             try:
@@ -347,6 +346,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
                         state = "REFUNDED" if refunded >= entry["amount_paise"] else "PARTIALLY_REFUNDED" if refunded else "CONFIRMED"
                         connection.execute(update(entries).where(entries.c.id == identifier).values(status=state, payment_id=payment["id"], bib_number=number))
                         if state == "CONFIRMED":
+                            allocate_number(connection, identifier)
                             if not connection.scalar(select(jobs.c.registration_id).where(jobs.c.registration_id == identifier)):
                                 connection.execute(insert(jobs).values(registration_id=identifier, email_state="pending"))
                             job_id = identifier

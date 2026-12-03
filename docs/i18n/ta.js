@@ -292,6 +292,7 @@ window.tamilPatterns = [
   [/^(3K|7K) prize distribution$/, (_, category) => `${category} பரிசு விவரம்`],
   [/^T-shirt: (\d+)$/, (_, size) => `டி-சர்ட்: ${size}`],
   [/^Registration number: (AK[\d ]+)$/, (_, number) => `பதிவு எண்: ${number}`],
+  [/^Registration reference: ([\da-f-]{36})$/i, (_, reference) => `பதிவு குறிப்பு: ${reference}`],
   [/^Test amount: (.+)\. No real charge\.(.*)$/, (_, amount, note) => `சோதனைக் கட்டணம்: ${amount}. உண்மையான கட்டணம் இல்லை.${note ? ' சோதனை விவரங்கள் மட்டும். இந்த இலவச மாதிரி உறங்கும்போது, மீண்டும் தொடங்கும்போது அல்லது மீண்டும் வெளியிடப்படும்போது சேமித்த பதிவுகள் மறையலாம்.' : ''}`],
   [/^(CREATING ORDER|PENDING|CONFIRMED|FAILED|REFUNDED|PARTIALLY REFUNDED) \/ TEST MODE(.*)$/, (_, state, suffix) => `${window.siteI18n.t(state)} / சோதனை முறை${suffix ? ' / PDF தயாராகிறது' : ''}`],
   [/^Confirmation email: (.+)\.$/, (_, state) => `உறுதிப்படுத்தல் மின்னஞ்சல்: ${window.siteI18n.t(state)}.`],

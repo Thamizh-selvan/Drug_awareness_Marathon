@@ -136,9 +136,9 @@ test('Live checkout separates test history and confirms only from server state',
   await page.route('**/api/registrations/old-test', route => { oldTestRequested = true; return route.fulfill({ status: 404, json: { detail: 'Registration not found.' } }); });
   await page.route('**/api/registrations', route => {
     submitted = route.request().postDataJSON();
-    return route.fulfill({ json: { id: identifier, test_only: false, registration_number: 'AK 260009', status: 'PENDING', checkout: { order_id: 'order_live_fixture', amount: 25000 } } });
+    return route.fulfill({ json: { id: identifier, test_only: false, registration_number: null, status: 'PENDING', checkout: { order_id: 'order_live_fixture', amount: 25000 } } });
   });
-  await page.route(`**/api/registrations/${identifier}`, route => route.fulfill({ json: { id: identifier, test_only: false, registration_number: 'AK 260009', status: state, bib: state === 'CONFIRMED' ? 'AK 260009' : null, pdf_ready: state === 'CONFIRMED', email_status: 'disabled' } }));
+  await page.route(`**/api/registrations/${identifier}`, route => route.fulfill({ json: { id: identifier, test_only: false, registration_number: state === 'PENDING' ? null : 'AK 260001', status: state, bib: state === 'CONFIRMED' ? 'AK 260001' : null, pdf_ready: state === 'CONFIRMED', email_status: 'disabled' } }));
   await page.addInitScript(() => {
     localStorage.setItem('test-registration-id', 'old-test');
     localStorage.setItem('event-language', 'ta');
@@ -161,6 +161,12 @@ test('Live checkout separates test history and confirms only from server state',
   await page.locator('#test-pay').click();
   await expect(page.locator('#test-payment-status')).toContainText('நிலுவையில் உள்ளது');
   await expect(page.locator('#test-confirmation')).toBeHidden();
+  await expect(page.locator('#test-registration-number')).toHaveText(`பதிவு குறிப்பு: ${identifier}`);
+  await page.locator('#language-toggle').click();
+  await expect(page.locator('#test-registration-number')).toHaveText(`Registration reference: ${identifier}`);
+  await page.locator('#language-toggle').click();
+  await page.setViewportSize({ width: 360, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(submitted).toMatchObject({ test_only: false, name: 'Rules', tshirt_name: '  தமிழ் Runner  ', rules_acknowledged: true });
   expect(submitted).not.toHaveProperty('amount_paise');
   expect(oldTestRequested).toBe(false);
@@ -175,9 +181,12 @@ test('Live checkout separates test history and confirms only from server state',
     sequence: ['block.preferred_apps', 'upi'],
     preferences: { show_default_blocks: true }
   });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#test-registration-number')).toHaveText(`பதிவு குறிப்பு: ${identifier}`);
   state = 'CONFIRMED';
   await page.locator('#test-refresh').click();
-  await expect(page.locator('#test-bib-number')).toHaveText('AK 260009');
+  await expect(page.locator('#test-bib-number')).toHaveText('AK 260001');
+  await expect(page.locator('#test-registration-number')).toHaveText('பதிவு எண்: AK 260001');
   await expect(page.locator('#test-confirmation')).not.toContainText('TEST');
   for (const width of [360, 1440]) {
     await page.setViewportSize({ width, height: 900 });
@@ -192,6 +201,9 @@ test('Live checkout separates test history and confirms only from server state',
   await page.locator('#test-refresh').click();
   await expect(page.locator('#test-confirmation')).toBeHidden();
   await expect(page.locator('#test-payment-status')).toHaveText('REFUNDED / PAYMENT');
+  await expect(page.locator('#test-registration-number')).toHaveText('Registration number: AK 260001');
+  await page.locator('#test-new').click();
+  await expect(page.locator('#test-registration-number')).toBeHidden();
 });
 
 for (const mode of ['test', 'live']) for (const failure of ['gateway', 'network', 'validation']) test(`Checkout corrects details after ${failure} error in ${mode} mode without a second order`, async ({ page }) => {
@@ -199,7 +211,7 @@ for (const mode of ['test', 'live']) for (const failure of ['gateway', 'network'
   const identifier = '00000000-0000-4000-8000-000000000003';
   const submitted = [];
   let corrected;
-  const order = { id: identifier, registration_number: 'AK 260005', status: 'PENDING', checkout: { order_id: 'order_correction_fixture', amount: 25000 } };
+  const order = { id: identifier, registration_number: failure === 'gateway' ? 'AK 260005' : null, status: 'PENDING', checkout: { order_id: 'order_correction_fixture', amount: 25000 } };
   await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: true, test_only: mode !== 'live', mode, amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR' } }));
   await page.route('**/api/registrations', route => {
     submitted.push(route.request().postDataJSON());
@@ -242,7 +254,7 @@ for (const mode of ['test', 'live']) for (const failure of ['gateway', 'network'
   expect(corrected).toEqual(failure === 'validation' ? undefined : submitted[1]);
   expect(await page.evaluate(() => window.checkoutAttempts.map(options => options.order_id))).toEqual(failure === 'gateway' ? ['order_correction_fixture', 'order_correction_fixture'] : ['order_correction_fixture']);
   if (failure !== 'validation') expect(await page.evaluate(() => window.checkoutAttempts.at(-1).prefill.contact)).toBe('+919000090001');
-  await expect(page.locator('#test-registration-number')).toHaveText('Registration number: AK 260005');
+  await expect(page.locator('#test-registration-number')).toHaveText(failure === 'gateway' ? 'Registration number: AK 260005' : `Registration reference: ${identifier}`);
   await expect(page.locator('[name="test-tshirt_name"]')).toHaveValue('  Tamil Runner  ');
   await expect(page.locator('#test-payment-status')).not.toContainText('Request key already used');
   if (mode === 'live' && failure === 'gateway') {
