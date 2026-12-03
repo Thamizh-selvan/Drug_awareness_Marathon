@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node --check docs/site-content.js && node --check docs/route-map.js && node --check docs/route-profile.js && node --check docs/demo-checkout.js && node --check docs/razorpay-checkout.js && node --check docs/admin.js",
+    "build": "node --check docs/i18n/en.js && node --check docs/i18n/ta.js && node --check docs/site-content.js && node --check docs/track-scene.js && node --check docs/route-map.js && node --check docs/route-profile.js && node --check docs/demo-checkout.js && node --check docs/razorpay-checkout.js && node --check docs/admin.js",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },

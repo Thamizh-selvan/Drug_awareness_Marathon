@@ -86,6 +86,17 @@
     .hero h1 { color: var(--gold); }
     .hero .eyebrow { color: var(--gold); }
     .tamil { font-family: "Noto Sans Tamil", "Nirmala UI", sans-serif; line-height: 1.7; }
+    html:lang(ta) body, html:lang(ta) h1, html:lang(ta) h2, html:lang(ta) h3 { font-family: "Noto Sans Tamil", "Nirmala UI", sans-serif; line-height: 1.65; }
+    html:lang(ta) h1 { font-size: 48px; }
+    html:lang(ta) h2 { font-size: 30px; }
+    html:lang(ta) .course-position strong { font-size: 24px; }
+    html:lang(ta) .clock { grid-template-columns: repeat(4, 48px); }
+    html:lang(ta) .clock small { font-size: 9px; }
+    html:lang(ta) [data-copy="nameTamil"], html:lang(ta) [data-copy="taglineTamil"], html:lang(ta) #medal .tamil, html:lang(ta) .association-intro p.tamil, html:lang(ta) .contact-card h3 .tamil, html:lang(ta) #faq .compact-contacts [lang="ta"] { display: none; }
+    @media (max-width: 600px) {
+      html:lang(ta) h1 { font-size: 30px; }
+      html:lang(ta) h2 { font-size: 24px; }
+    }
     .hero .tamil { font-size: 17px; }
     .hero-copy { max-width: 780px; }
     .hero-meta { margin-top: 24px; display: grid; grid-template-columns: 1fr 1.3fr; gap: 24px; max-width: 650px; }
@@ -513,13 +524,14 @@
       const selected = document.querySelector('input[name="category"]:checked');
       const category = copy.categories.find(item => item.id === selected.value);
       document.getElementById('bib-category').textContent = category.label;
-      document.getElementById('bib-name').textContent = document.getElementById('runner-name').value.trim() || 'YOUR NAME';
+      document.getElementById('bib-name').textContent = document.getElementById('runner-name').value.trim() || window.siteI18n?.t('YOUR NAME') || 'YOUR NAME';
       document.getElementById('bib-shirt').textContent = 'T-shirt: ' + (document.getElementById('shirt-size').value || 'Not selected');
       document.querySelector('.bib-band').style.background = selected === laneOptions.querySelector('input') ? 'var(--track)' : 'var(--blue)';
     }
     laneOptions.addEventListener('change', updateBib);
     document.getElementById('runner-name').addEventListener('input', updateBib);
     document.getElementById('shirt-size').addEventListener('change', updateBib);
+    window.addEventListener('event-language-changed', updateBib);
     window.addEventListener('demo-event-loaded', event => {
       Object.assign(copy, event.detail);
       document.querySelectorAll('[data-copy]').forEach(element => {

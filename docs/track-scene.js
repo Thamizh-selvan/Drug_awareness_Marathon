@@ -88,7 +88,8 @@
       }
       context.font = `bold ${mobile ? 26 : 60}px Impact, sans-serif`;
       context.fillStyle = '#fff4df';
-      context.fillText(marker.label, trackWidth * 0.1, -18);
+      const labelWidth = window.siteI18n.language === 'ta' ? Math.min(trackWidth * 0.85, Math.max(24, viewportWidth - left - trackWidth * 0.1 - 16)) : trackWidth * 0.85;
+      context.fillText(window.siteI18n.t(marker.label), trackWidth * 0.1, -18, labelWidth);
       context.restore();
     });
     if (!reducedMotion.matches) {
@@ -143,13 +144,14 @@
     canvas.height = Math.round(viewportHeight * density);
     markers = links.map(link => ({
       top: document.querySelector(link.getAttribute('href')).getBoundingClientRect().top + window.scrollY,
-      label: link.textContent.trim()
+      label: window.siteI18n.sourceText(link)
     }));
     schedule();
   }
 
   window.addEventListener('scroll', schedule, { passive: true });
   window.addEventListener('resize', measure);
+  window.addEventListener('event-language-changed', measure);
   document.getElementById('lane-options').addEventListener('change', schedule);
   reducedMotion.addEventListener('change', schedule);
   new ResizeObserver(measure).observe(document.querySelector('.shell'));

@@ -9,6 +9,175 @@ async function fillParticipantRules(page) {
   await page.locator('[name="test-consent"]').check();
 }
 
+test('Tamil language switch translates rules and checkout without changing participant input', async ({ page }) => {
+  await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: false, test_only: true, amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR' } }));
+  await page.goto('/');
+  await page.locator('[name="test-name"]').fill('Rules');
+  await page.locator('[name="test-tshirt_name"]').fill('  Distance  ');
+  await page.locator('#language-toggle').click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ta');
+  await expect(page.locator('#registration-rules h2')).toHaveText('விதிமுறைகள் மற்றும் நெறிமுறைகள்');
+  await expect(page.getByLabel('பிறந்த தேதி', { exact: true })).toBeVisible();
+  await expect(page.locator('#test-payment-status')).toHaveText('Razorpay சோதனைக் கட்டண வசதி இன்னும் அமைக்கப்படவில்லை.');
+  await page.locator('#route').scrollIntoViewIfNeeded();
+  await expect(page.locator('#route-map')).toHaveAttribute('data-route', '3k');
+  await expect(page.locator('#route-title')).toHaveText('3K: 3.4 கி.மீ. சுற்றுப்பாதை');
+  await expect(page.locator('#route-gpx')).toHaveText('3K GPX கோப்பைப் பதிவிறக்கவும்');
+  await expect(page.locator('#printing-name-preview')).toHaveText('  Distance  ', { useInnerText: false });
+  await page.locator('#language-toggle').click();
+  await expect(page.locator('#registration-rules h2')).toHaveText('Rules & Regulations');
+  await expect(page.locator('[name="test-name"]')).toHaveValue('Rules');
+  await expect(page.locator('[name="test-tshirt_name"]')).toHaveValue('  Distance  ');
+  await expect(page.locator('#route-title')).toHaveText('3K: 3.4 km loop');
+});
+
+test('Tamil persists across public pages with no untranslated site text', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('#language-toggle').click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ta');
+  const missingPages = [];
+  for (const path of ['/', '/about', '/contact', '/terms', '/privacy', '/refund', '/pricing', '/volunteer']) {
+    await page.goto(path);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ta');
+    if (path === '/') {
+      await page.locator('#route').scrollIntoViewIfNeeded();
+      await expect(page.locator('#route-map')).toHaveAttribute('data-route', '3k');
+      await expect(page.locator('#route-points')).toContainText('குடிநீர் நிலையம்');
+    }
+    const untranslated = await page.evaluate(() => {
+      const ignored = /^(English|Razorpay|WhatsApp|Instagram|OpenStreetMap|Leaflet|A🔥K AURA|adhithakarikaln_aura|[1-7]K|AK 260000|runner@example\.com)$/;
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const missing = new Set();
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (node.parentElement.closest('script,style,noscript,textarea,#language-toggle,.leaflet-control-attribution,[data-i18n-skip],.printing-name,#demo-history strong')) continue;
+        const text = node.textContent.trim();
+        if (/[a-z]/i.test(text) && !/[\u0b80-\u0bff]/.test(text) && !ignored.test(text) && !/^\d+\s*\/\s*\dK$/.test(text)) missing.add(text);
+      }
+      return [...missing];
+    });
+    if (untranslated.length) missingPages.push({ path, untranslated });
+  }
+  expect(missingPages).toEqual([]);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ta');
+  await page.locator('#language-toggle').click();
+  await page.goto('/privacy');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page.locator('#legal')).toContainText('Participant data');
+});
+
+test('Tamil checkout translates validation and payment states without altering submitted data', async ({ page }) => {
+  const identifier = '00000000-0000-4000-8000-000000000002';
+  let submitted;
+  let confirmed = false;
+  let failed = false;
+  let offline = false;
+  await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: true, test_only: true, amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR' } }));
+  await page.route('**/api/registrations', route => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ json: { id: identifier, registration_number: 'AK 260002', status: 'PENDING', checkout: { order_id: 'order_tamil_fixture', amount: 30000 } } });
+  });
+  await page.route(`**/api/registrations/${identifier}`, route => offline ? route.abort('failed') : failed
+    ? route.fulfill({ status: 404, json: { detail: 'Registration not found.' } })
+    : route.fulfill({ json: { id: identifier, registration_number: 'AK 260002', status: confirmed ? 'CONFIRMED' : 'PENDING', bib: confirmed ? 'TEST-000002' : null, pdf_ready: confirmed, email_status: 'disabled' } }));
+  await page.addInitScript(() => {
+    localStorage.setItem('event-language', 'ta');
+    window.Razorpay = class {
+      constructor(options) { this.options = options; window.checkoutLanguage = options.config.display.language; }
+      on() {}
+      open() { this.options.handler({}); }
+    };
+  });
+  await page.goto('/');
+  await page.locator('[name="test-email"]').evaluate(field => field.checkValidity());
+  expect(await page.locator('[name="test-email"]').evaluate(field => field.validationMessage)).toBe('இந்த விவரத்தை நிரப்பவும்.');
+  await page.locator('[name="test-name"]').fill('Rules');
+  await page.locator('[name="test-email"]').fill('runner@example.com');
+  await fillParticipantRules(page);
+  await page.locator('[name="test-tshirt_name"]').fill('  Privacy  ');
+  await page.locator('[name="test-category"]').selectOption('7k');
+  await page.locator('[name="test-date_of_birth"]').fill('2011-12-28');
+  await page.locator('[name="test-date_of_birth"]').evaluate(field => field.checkValidity());
+  expect(await page.locator('[name="test-date_of_birth"]').evaluate(field => field.validationMessage)).toContain('2011-12-27 அல்லது அதற்கு முந்தைய');
+  await page.locator('[name="test-category"]').selectOption('3k');
+  expect(await page.locator('[name="test-date_of_birth"]').evaluate(field => field.checkValidity())).toBe(true);
+  await page.locator('[name="test-category"]').selectOption('7k');
+  await page.locator('[name="test-date_of_birth"]').fill('2000-01-01');
+  await page.locator('[name="test-phone"]').fill('9000090000');
+  await page.locator('[name="test-shirt"]').selectOption('36');
+  for (const [field, value] of Object.entries({ area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' })) await page.locator(`[name="test-${field}"]`).fill(value);
+  await page.locator('#test-pay').click();
+  await expect(page.locator('#test-payment-status')).toContainText('நிலுவையில் உள்ளது');
+  await expect(page.locator('#test-registration-number')).toHaveText('பதிவு எண்: AK 260002');
+  expect(await page.evaluate(() => window.checkoutLanguage)).toBe('tam');
+  expect(submitted).toMatchObject({ name: 'Rules', tshirt_name: '  Privacy  ', category: '7k', prize_division: 'girls', rules_acknowledged: true, guardian_consent: false });
+  confirmed = true;
+  await page.locator('#test-refresh').click();
+  await expect(page.locator('#test-payment-status')).toContainText('உறுதிப்படுத்தப்பட்டது');
+  await expect(page.locator('#test-email-state')).toContainText('முடக்கப்பட்டுள்ளது');
+  await expect(page.locator('#test-bib-number')).toHaveText('TEST-000002');
+  await page.locator('#language-toggle').click();
+  await expect(page.locator('#test-payment-status')).toHaveText('CONFIRMED / TEST MODE');
+  await expect(page.locator('[name="test-tshirt_name"]')).toHaveValue('  Privacy  ');
+  await page.locator('#language-toggle').click();
+  failed = true;
+  await page.locator('#test-refresh').click();
+  await expect(page.locator('#test-payment-status')).toHaveText('பதிவு கிடைக்கவில்லை.');
+  offline = true;
+  await page.locator('#test-refresh').click();
+  await expect(page.locator('#test-payment-status')).toHaveText('சேவையகத்தைத் தொடர்புகொள்ள முடியவில்லை. இணைய இணைப்பைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.');
+});
+
+test('Tamil simulator keeps participant names unchanged in the bib, history and receipt', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('event-language', 'ta'));
+  await page.goto('/');
+  await page.locator('#runner-name').fill('Distance');
+  await page.locator('#runner-phone').fill('9000090000');
+  await page.locator('#shirt-size').selectOption('36');
+  await page.locator('#demo-consent').check();
+  await page.locator('#demo-start').click();
+  await expect(page.locator('#checkout-summary')).toHaveText('Distance / 3K / டி-சர்ட் அளவு: 36');
+  await page.locator('[data-outcome="success"]').click();
+  await expect(page.locator('#checkout-status')).toHaveText('கட்டண ஒத்திகை வெற்றி. பணம் வசூலிக்கப்படவில்லை.');
+  await expect(page.locator('#bib-name')).toHaveText('Distance');
+  await page.locator('#checkout-close').click();
+  await expect(page.locator('#demo-history strong')).toHaveText('Distance');
+  await page.locator('#language-toggle').click();
+  await expect(page.locator('#demo-history')).toContainText('Demo payment successful');
+  await expect(page.locator('#demo-history strong')).toHaveText('Distance');
+  await page.locator('#demo-clear').click();
+});
+
+test('Tamil layouts fit mobile and desktop and translate both map routes', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('event-language', 'ta'));
+  for (const width of [360, 390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await mkdir(`artifacts/i18n/${width}`, { recursive: true });
+    await page.locator('#start').screenshot({ path: `artifacts/i18n/${width}/hero-ta.png` });
+    await page.locator('#route').scrollIntoViewIfNeeded();
+    for (const category of ['3k', '7k']) {
+      await page.locator(`input[name="route-distance"][value="${category}"]`).check();
+      await expect(page.locator('#route-map')).toHaveAttribute('data-route', category);
+      await expect(page.locator('#route-map .leaflet-overlay-pane path')).toHaveCount(2);
+      await expect(page.locator('#route-points')).not.toContainText('Water station');
+      await expect(page.locator('#route-points')).toContainText('குடிநீர் நிலையம்');
+      await expect(page.locator('#route-profile figcaption')).toContainText('உயர விவரம்');
+      await expect(page.locator('#route-map [title="ஓடும் திசை"]')).toBeVisible();
+      await page.locator('#route').screenshot({ path: `artifacts/i18n/${width}/route-${category}-ta.png`, style: '.track { visibility: hidden; }' });
+    }
+    await page.locator('#test-checkout').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `artifacts/i18n/${width}/checkout-ta.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    for (const selector of ['#registration-rules', '#prizes', '#test-registration', '.clock']) {
+      expect(await page.locator(selector).evaluate(element => element.scrollWidth <= element.clientWidth), selector).toBe(true);
+    }
+    await page.goto('/privacy');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+});
+
 test('race countdown ticks to the confirmed IST start and never becomes negative', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-12-27T01:29:55Z') });
   await page.clock.pauseAt(new Date('2026-12-27T01:29:58Z'));

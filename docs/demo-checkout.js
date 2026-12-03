@@ -71,11 +71,15 @@
     showBib(order);
     currentOrder = order;
     document.getElementById('checkout-amount').textContent = money(order.amount_paise, order.currency);
-    document.getElementById('checkout-summary').textContent = `${order.name} / ${order.category_label} / T-shirt ${order.shirt_size}`;
+    document.getElementById('checkout-summary').textContent = `${order.name} / ${order.category_label} / ${window.siteI18n.t('T-shirt size')}: ${order.shirt_size}`;
     modalStatus.textContent = states[order.status];
     outcomes.hidden = order.status !== 'pending';
     if (!modal.open) modal.showModal();
   }
+
+  window.addEventListener('event-language-changed', () => {
+    if (currentOrder) document.getElementById('checkout-summary').textContent = `${currentOrder.name} / ${currentOrder.category_label} / ${window.siteI18n.t('T-shirt size')}: ${currentOrder.shirt_size}`;
+  });
 
   async function history() {
     const orders = await api('/api/demo/registrations');

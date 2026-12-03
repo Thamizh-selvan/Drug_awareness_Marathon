@@ -27,14 +27,17 @@
     const birthday = form.elements.namedItem('test-date_of_birth');
     const category = form.elements.namedItem('test-category').selectedOptions[0];
     const eventDate = form.dataset.eventDate;
-    birthday.max = `${Number(eventDate.slice(0, 4)) - Number(category.dataset.minAge)}${eventDate.slice(4)}`;
+    const latestBirthday = `${Number(eventDate.slice(0, 4)) - Number(category.dataset.minAge)}${eventDate.slice(4)}`;
+    if (birthday.max !== latestBirthday) birthday.setCustomValidity('');
+    birthday.max = latestBirthday;
     document.getElementById('registration-guardian-declaration').hidden = !requiresGuardian();
     const printingName = form.elements.namedItem('test-tshirt_name');
-    printingName.setCustomValidity(!printingName.value.trim() || /\p{C}/u.test(printingName.value) ? 'Enter a single-line printing name without control characters.' : '');
+    printingName.setCustomValidity(!printingName.value.trim() || /\p{C}/u.test(printingName.value) ? window.siteI18n.t('Enter a single-line printing name without control characters.') : '');
     document.getElementById('printing-name-preview').textContent = printingName.value;
   }
   form.addEventListener('input', updateParticipantRules);
   form.addEventListener('change', updateParticipantRules);
+  window.addEventListener('event-language-changed', updateParticipantRules);
   updateParticipantRules();
   function updateAmount() {
     if (!paymentConfig) return;
@@ -43,7 +46,12 @@
   }
   form.elements.namedItem('test-category').addEventListener('change', updateAmount);
   async function api(path, options = {}) {
-    const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', 'X-Demo-Request': '1' }, signal: AbortSignal.timeout(20000) });
+    let response;
+    try {
+      response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', 'X-Demo-Request': '1' }, signal: AbortSignal.timeout(20000) });
+    } catch {
+      throw new Error('The server could not be reached. Check your connection and retry.');
+    }
     const data = await response.json();
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Check the test details and consent.');
     return data;
@@ -107,6 +115,7 @@
       if (order.status === 'CONFIRMED') { await checkStatus(); return; }
       status.textContent = 'Pending test payment. Confirmation requires a verified server webhook.';
       const checkout = new window.Razorpay({ ...order.checkout,
+        config: { ...order.checkout.config, display: { ...order.checkout.config?.display, language: window.siteI18n.language === 'ta' ? 'tam' : 'en' } },
         handler: () => { attempts = 0; checkStatus(); }, modal: { ondismiss: () => { attempts = 0; checkStatus(); } }, theme: { color: '#133c33' }
       });
       checkout.on('payment.failed', () => { status.textContent = 'Test payment failed. No bib is issued until a payment is captured.'; });
