@@ -1,12 +1,18 @@
 (() => {
-  const clock = document.querySelector('.clock');
-  const startsAt = Date.parse(clock?.dataset.start);
+  const clocks = document.querySelectorAll('.clock');
   function updateClock() {
-    if (!Number.isFinite(startsAt)) return;
-    const remaining = Math.max(0, Math.ceil((startsAt - Date.now()) / 1000));
-    const values = [Math.floor(remaining / 86400), Math.floor(remaining / 3600) % 24, Math.floor(remaining / 60) % 60, remaining % 60];
-    clock.querySelectorAll('strong').forEach((element, index) => { element.textContent = String(values[index]).padStart(2, '0'); });
-    if (remaining === 0) document.querySelector('.clock-note').textContent = 'The race has started';
+    for (const clock of clocks) {
+      const startsAt = Date.parse(clock.dataset.start);
+      if (!Number.isFinite(startsAt)) continue;
+      const remaining = Math.max(0, Math.ceil((startsAt - Date.now()) / 1000));
+      const values = [Math.floor(remaining / 86400), Math.floor(remaining / 3600) % 24, Math.floor(remaining / 60) % 60, remaining % 60];
+      clock.querySelectorAll('strong').forEach((element, index) => { element.textContent = String(values[index]).padStart(2, '0'); });
+      if (remaining === 0) {
+        clock.parentElement.querySelector('.clock-note').textContent = 'The race has started';
+        const label = clock.parentElement.querySelector('.success-countdown-label');
+        if (label) label.textContent = 'Race day is here. See you on the course!';
+      }
+    }
   }
   updateClock();
   setInterval(updateClock, 1000);

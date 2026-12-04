@@ -197,6 +197,10 @@ test('Live checkout separates test history and confirms only from server state',
   await page.locator('#language-toggle').click();
   await expect(page.locator('#test-payment-status')).toHaveText('CONFIRMED / PAYMENT');
   await expect(page.locator('#test-pay')).toHaveText('Pay registration fee');
+  await expect(page.locator('#test-confirmation h3')).toHaveText('Payment successful. You are in!');
+  await expect(page.locator('#success-shirt-number')).toHaveText('AK 260001');
+  await expect(page.locator('#success-quote')).not.toBeEmpty();
+  await expect(page.locator('#success-countdown .clock')).toHaveAttribute('data-start', '2026-12-27T06:00:00+05:30');
   state = 'REFUNDED';
   await page.locator('#test-refresh').click();
   await expect(page.locator('#test-confirmation')).toBeHidden();
@@ -204,6 +208,87 @@ test('Live checkout separates test history and confirms only from server state',
   await expect(page.locator('#test-registration-number')).toHaveText('Registration number: AK 260001');
   await page.locator('#test-new').click();
   await expect(page.locator('#test-registration-number')).toBeHidden();
+});
+
+for (const reducedMotion of ['no-preference', 'reduce']) test(`Verified success quotes, countdown and celebration respect ${reducedMotion}`, async ({ page }) => {
+  test.setTimeout(90000);
+  await useLivePages(page);
+  await page.emulateMedia({ reducedMotion });
+  let state = 'CONFIRMED';
+  let pdfReady = false;
+  const errors = [];
+  const writes = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/api/registrations') && request.method() !== 'GET') writes.push(request.method());
+  });
+  await page.route('**/api/registrations/success-quote-*', route => route.fulfill({ json: {
+    id: route.request().url().split('/').pop(), test_only: false, status: state,
+    registration_number: 'AK 260139', bib: 'AK 260139', pdf_ready: pdfReady, email_status: 'disabled'
+  } }));
+  await page.addInitScript(() => {
+    const index = Number(localStorage.getItem('success-test-index') || 0);
+    localStorage.setItem('live-registration-id', `success-quote-${index}`);
+    Math.random = () => (index + 0.5) / 10;
+    window.confettiBursts = 0;
+    new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.nodeType === 1 && node.matches('.success-confetti')) window.confettiBursts++;
+      }
+    }).observe(document, { subtree: true, childList: true });
+  });
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#test-confirmation')).toBeVisible();
+  await expect(page.locator('#success-shirt-number')).toHaveText('AK 260139');
+  await expect(page.locator('#test-bib-download')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.confettiBursts)).toBe(reducedMotion === 'reduce' ? 0 : 1);
+  await expect(page.locator('.success-confetti')).toHaveCount(0);
+  const firstQuote = await page.locator('#success-quote').innerText();
+  pdfReady = true;
+  await page.locator('#test-refresh').click();
+  await expect(page.locator('#test-bib-download')).toBeVisible();
+  await expect(page.locator('#success-quote')).toHaveText(firstQuote);
+  expect(await page.evaluate(() => window.confettiBursts)).toBe(reducedMotion === 'reduce' ? 0 : 1);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#success-quote')).toHaveText(firstQuote);
+  expect(await page.evaluate(() => window.confettiBursts)).toBe(0);
+  for (const width of [320, 360, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const language of ['en', 'ta']) {
+      if (await page.locator('html').getAttribute('lang') !== language) await page.locator('#language-toggle').click();
+      await expect(page.locator('#success-heading')).toHaveText(language === 'en' ? 'Payment successful. You are in!' : 'கட்டணம் வெற்றிகரமாகச் செலுத்தப்பட்டது. உங்கள் இடம் உறுதி!');
+      await expect(page.locator('#success-quote')).toHaveText(language === 'en' ? firstQuote : 'உங்கள் அடுத்த அடியே அடுத்த வெற்றி.');
+      await expect(page.locator('#success-shirt-number')).toHaveText('AK 260139');
+      expect(await page.locator('#success-countdown .clock strong').allTextContents()).toEqual(await page.locator('#start .clock strong').allTextContents());
+      expect(await page.locator('#test-confirmation').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      if (width >= 360) expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await mkdir(`artifacts/payment-success/${width}`, { recursive: true });
+      await page.locator('#test-confirmation').screenshot({ path: `artifacts/payment-success/${width}/${language}-${reducedMotion}.png`, style: '.track, .skip { visibility: hidden; }' });
+    }
+  }
+  await page.locator('#language-toggle').click();
+  const quotes = new Set([firstQuote]);
+  if (reducedMotion === 'no-preference') for (let index = 1; index < 10; index++) {
+    await page.evaluate(value => localStorage.setItem('success-test-index', String(value)), index);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#success-quote')).not.toBeEmpty();
+    const quote = await page.locator('#success-quote').innerText();
+    quotes.add(quote);
+    await page.locator('#language-toggle').click();
+    await expect(page.locator('#success-quote')).toHaveText(/[\u0b80-\u0bff]/);
+    await page.locator('#language-toggle').click();
+    await expect(page.locator('#success-quote')).toHaveText(quote);
+  }
+  expect(quotes.size).toBe(reducedMotion === 'reduce' ? 1 : 10);
+  for (const nextState of ['PENDING', 'FAILED', 'REFUNDED', 'PARTIALLY_REFUNDED']) {
+    state = nextState;
+    await page.locator('#test-refresh').click();
+    await expect(page.locator('#test-confirmation')).toBeHidden();
+  }
+  await page.locator('#test-new').click();
+  await expect(page.locator('#test-confirmation')).toBeHidden();
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
 });
 
 for (const mode of ['test', 'live']) for (const failure of ['gateway', 'network', 'validation']) test(`Checkout corrects details after ${failure} error in ${mode} mode without a second order`, async ({ page }) => {
@@ -373,7 +458,7 @@ test('Tamil layouts fit mobile and desktop and translate both map routes', async
     await page.locator('#test-checkout').scrollIntoViewIfNeeded();
     await page.screenshot({ path: `artifacts/i18n/${width}/checkout-ta.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    for (const selector of ['#registration-rules', '#prizes', '#test-registration', '.clock']) {
+    for (const selector of ['#registration-rules', '#prizes', '#test-registration', '#start .clock']) {
       expect(await page.locator(selector).evaluate(element => element.scrollWidth <= element.clientWidth), selector).toBe(true);
     }
     await page.goto('/privacy');
@@ -382,15 +467,17 @@ test('Tamil layouts fit mobile and desktop and translate both map routes', async
 });
 
 test('race countdown ticks to the confirmed IST start and never becomes negative', async ({ page }) => {
+  await useLivePages(page);
   await page.clock.install({ time: new Date('2026-12-27T00:29:55Z') });
   await page.clock.pauseAt(new Date('2026-12-27T00:29:58Z'));
   await page.goto('/');
-  await expect(page.locator('.clock strong')).toHaveText(['00', '00', '00', '02']);
+  await expect(page.locator('.clock strong')).toHaveText(['00', '00', '00', '02', '00', '00', '00', '02']);
   await page.clock.runFor(1000);
-  await expect(page.locator('.clock strong')).toHaveText(['00', '00', '00', '01']);
+  await expect(page.locator('.clock strong')).toHaveText(['00', '00', '00', '01', '00', '00', '00', '01']);
   await page.clock.runFor(3000);
-  await expect(page.locator('.clock strong')).toHaveText(['00', '00', '00', '00']);
-  await expect(page.locator('.clock-note')).toHaveText('The race has started');
+  await expect(page.locator('.clock strong')).toHaveText(['00', '00', '00', '00', '00', '00', '00', '00']);
+  await expect(page.locator('.clock-note')).toHaveText(['The race has started', 'The race has started']);
+  await expect(page.locator('.success-countdown-label')).toHaveText('Race day is here. See you on the course!');
 });
 
 test('Production pages hide development content and keep the 6 AM course experience', async ({ page }) => {
@@ -403,7 +490,7 @@ test('Production pages hide development content and keep the 6 AM course experie
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     if (await page.locator('html').getAttribute('lang') === 'ta') await page.locator('#language-toggle').click();
     await expect(page.locator('.hero-meta')).toContainText('Start: 6:00 AM IST');
-    await expect(page.locator('.clock')).toHaveAttribute('data-start', '2026-12-27T06:00:00+05:30');
+    await expect(page.locator('#start .clock')).toHaveAttribute('data-start', '2026-12-27T06:00:00+05:30');
     expect(await page.locator('script[type="application/ld+json"]').evaluate(element => JSON.parse(element.textContent).startDate)).toBe('2026-12-27T06:00:00+05:30');
     await expect(page.locator('a[href$="design.md"], a[href$="research.md"], #route-gpx, #route-geojson')).toHaveCount(0);
     expect(await page.locator('body').innerText()).not.toMatch(/Design specification|Research notes|Association profile pending|Pledge count: awaiting launch|event-copy fixture|7:00 AM/);

@@ -171,6 +171,21 @@
     #rules p, #legal p { margin-bottom: 16px; }
     #test-confirmation img { display: block; width: 240px; max-width: 100%; height: auto; aspect-ratio: 1024 / 559; margin: 20px 0; }
     #test-confirmation a { display: inline-flex; min-height: 44px; align-items: center; margin-right: 24px; }
+    #test-confirmation { position: relative; max-width: 520px; margin-top: 24px; padding: 24px 16px; border-top: 3px solid #65d6a5; background: #133c33; }
+    #test-confirmation h3 { font-size: 24px; line-height: 1.4; overflow-wrap: anywhere; }
+    .success-number { display: grid; gap: 6px; margin: 20px 0; }
+    #success-shirt-number { font-size: 30px; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #success-quote { margin: 20px 0; padding-left: 16px; border-left: 3px solid #65d6a5; font-size: 20px; line-height: 1.6; }
+    #success-countdown { margin: 24px 0; }
+    #success-countdown .clock { grid-template-columns: repeat(4, minmax(0, 58px)); max-width: 100%; }
+    .success-confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+    .success-confetti span { position: absolute; top: 72px; left: 50%; width: 7px; height: 12px; background: var(--color); animation: success-pop 1.2s ease-out both; animation-delay: var(--delay); }
+    @keyframes success-pop {
+      0% { opacity: 1; transform: translate(0, 0) rotate(0); }
+      45% { opacity: 1; transform: translate(calc(var(--drift) * .65), -60px) rotate(220deg); }
+      100% { opacity: 0; transform: translate(var(--drift), 180px) rotate(540deg); }
+    }
+    @media (prefers-reduced-motion: reduce) { .success-confetti { display: none; } }
     .bib-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
     .field { display: block; margin-bottom: 18px; }
     .field input, .field select { width: 100%; margin-top: 6px; min-height: 48px; border: 1px solid #9eb4a7; border-radius: 2px; padding: 10px 12px; background: #f5f8f4; color: var(--ink); font: inherit; }
@@ -390,7 +405,19 @@
         <p id="test-registration-number" hidden></p><p id="test-payment-status" role="status">{{ 'Checking checkout availability...' if live_payments else 'Checking test checkout availability...' }}</p>
         <button id="test-refresh" class="route-fit" type="button" title="{{ 'Refresh payment status' if live_payments else 'Refresh test payment status' }}" aria-label="{{ 'Refresh payment status' if live_payments else 'Refresh test payment status' }}" hidden><img src="https://unpkg.com/lucide-static@0.468.0/icons/refresh-cw.svg" alt="" width="22" height="22"></button>
         <button id="test-new" class="demo-button secondary" type="button">{{ 'Start another registration' if live_payments else 'Start another test' }}</button>
-        <div id="test-confirmation" hidden><h3>See you at the finish line</h3><p id="test-bib-number"></p><p>{{ 'Payment and race registration confirmed. Event rules and eligibility verification apply.' if live_payments else 'Confirmed TEST payment. This bib is not valid for race entry.' }}</p><img src="{{ data.medal.image }}" alt="{{ data.medal.alt_en }}" width="240" height="131" loading="lazy"><a id="test-bib-download" hidden download>{{ 'Download race bib PDF' if live_payments else 'Download TEST bib PDF' }}</a><a href="#medal">Your finisher medal</a><p id="test-email-state"></p></div>
+        <div id="test-confirmation" hidden tabindex="-1" aria-labelledby="success-heading">
+          <h3 id="success-heading">{{ 'Payment successful. You are in!' if live_payments else 'Test payment successful.' }}</h3>
+          <p>{{ 'Payment and race registration confirmed. Event rules and eligibility verification apply.' if live_payments else 'Confirmed TEST payment. This bib is not valid for race entry.' }}</p>
+          <p class="success-number"><span>T-shirt number</span><strong id="success-shirt-number" data-i18n-skip></strong></p>
+          <p><span>Race bib</span>: <span id="test-bib-number" data-i18n-skip></span></p>
+          <blockquote id="success-quote"></blockquote>
+          <div id="success-countdown">
+            <p class="success-countdown-label">See you at the starting line in</p>
+            <div class="clock" data-start="{{ event.starts_at }}" aria-label="Countdown to 27 December 2026, {{ start_time_label }} IST"><div><strong>--</strong><small>DAYS</small></div><div><strong>--</strong><small>HOURS</small></div><div><strong>--</strong><small>MINS</small></div><div><strong>--</strong><small>SECS</small></div></div>
+            <p class="clock-note">27 December 2026 / {{ start_time_label }} IST</p>
+          </div>
+          <img src="{{ data.medal.image }}" alt="{{ data.medal.alt_en }}" width="240" height="131" loading="lazy"><a id="test-bib-download" hidden download>{{ 'Download race bib PDF' if live_payments else 'Download TEST bib PDF' }}</a><a href="#medal">Your finisher medal</a><p id="test-email-state"></p>
+        </div>
       </div></section>
       <section class="pledge" id="pledge"><div class="inner">
         <div class="section-heading"><h2>The pledge lap</h2><span class="marker">04 / 4K</span></div>

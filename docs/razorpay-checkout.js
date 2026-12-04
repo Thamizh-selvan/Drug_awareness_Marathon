@@ -19,6 +19,57 @@
   let ready = false;
   let statusRequest = 0;
   let paymentConfig;
+  const runningQuotes = [
+    'Your next step is your next victory.',
+    'Run with purpose. Finish with pride.',
+    'Small strides. Stronger you.',
+    'Let your courage set the pace.',
+    'One start. A thousand possibilities.',
+    'Move forward. Make it count.',
+    'Every kilometre builds belief.',
+    'Find your rhythm. Own your run.',
+    'Run for hope. Carry it forward.',
+    'The finish begins with you.'
+  ];
+  const quoteChoices = new Map();
+  const celebrated = new Set();
+  function showSuccess(result, identifier) {
+    document.getElementById('success-shirt-number').textContent = result.registration_number || '';
+    document.querySelector('.success-number').hidden = !result.registration_number;
+    if (!quoteChoices.has(identifier)) {
+      let choice = Math.floor(Math.random() * runningQuotes.length);
+      try {
+        const key = `${storagePrefix}-success-quote-${identifier}`;
+        const saved = localStorage.getItem(key);
+        if (saved !== null && /^[0-9]$/.test(saved)) choice = Number(saved);
+        localStorage.setItem(key, String(choice));
+      } catch {}
+      quoteChoices.set(identifier, choice);
+    }
+    document.getElementById('success-quote').textContent = runningQuotes[quoteChoices.get(identifier)];
+    const celebrationKey = `${storagePrefix}-celebrated-${identifier}`;
+    try { if (sessionStorage.getItem(celebrationKey)) celebrated.add(identifier); } catch {}
+    if (celebrated.has(identifier)) return;
+    celebrated.add(identifier);
+    try { sessionStorage.setItem(celebrationKey, '1'); } catch {}
+    confirmation.focus({ preventScroll: true });
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    confirmation.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'center' });
+    if (reducedMotion) return;
+    const burst = document.createElement('div');
+    burst.className = 'success-confetti';
+    burst.setAttribute('aria-hidden', 'true');
+    const colors = ['#65d6a5', '#f4cf58', '#e77fa0', '#ffffff'];
+    for (let index = 0; index < 28; index++) {
+      const piece = document.createElement('span');
+      piece.style.setProperty('--color', colors[index % colors.length]);
+      piece.style.setProperty('--drift', `${(Math.random() - 0.5) * Math.min(confirmation.clientWidth, 600)}px`);
+      piece.style.setProperty('--delay', `${Math.random() * 200}ms`);
+      burst.append(piece);
+    }
+    confirmation.append(burst);
+    setTimeout(() => burst.remove(), 1500);
+  }
   const confirmations = ['rules_acknowledged', 'no_refund_acknowledged', 'instagram_confirmed', 'whatsapp_confirmed'];
   function requiresGuardian() {
     const birthday = form.elements.namedItem('test-date_of_birth').value;
@@ -85,6 +136,7 @@
       refresh.hidden = false;
       if (result.status === 'CONFIRMED') {
         document.getElementById('test-bib-number').textContent = result.bib;
+        showSuccess(result, identifier);
         const download = document.getElementById('test-bib-download');
         download.hidden = !result.pdf_ready;
         download.href = `/api/registrations/${registrationId}/bib.pdf`;

@@ -24,6 +24,22 @@ window.tamilMessages = {
   'Direction': 'திசை'
 };
 Object.assign(window.tamilMessages, {
+  'Payment successful. You are in!': 'கட்டணம் வெற்றிகரமாகச் செலுத்தப்பட்டது. உங்கள் இடம் உறுதி!',
+  'Test payment successful.': 'சோதனைக் கட்டணம் வெற்றிகரமாகச் செலுத்தப்பட்டது.',
+  'T-shirt number': 'டி-சர்ட் எண்',
+  'Race bib': 'ஓட்டப் பங்கேற்பாளர் எண்',
+  'See you at the starting line in': 'தொடக்கக் கோட்டில் சந்திப்போம். இன்னும்',
+  'Race day is here. See you on the course!': 'ஓட்ட நாள் வந்துவிட்டது. ஓட்டப்பாதையில் சந்திப்போம்!',
+  'Your next step is your next victory.': 'உங்கள் அடுத்த அடியே அடுத்த வெற்றி.',
+  'Run with purpose. Finish with pride.': 'இலக்குடன் ஓடுங்கள். பெருமையுடன் நிறைவு செய்யுங்கள்.',
+  'Small strides. Stronger you.': 'சிறு அடிகள். வலிமையான நீங்கள்.',
+  'Let your courage set the pace.': 'உங்கள் துணிவே வேகத்தைத் தீர்மானிக்கட்டும்.',
+  'One start. A thousand possibilities.': 'ஒரு தொடக்கம். ஆயிரம் வாய்ப்புகள்.',
+  'Move forward. Make it count.': 'முன்னேறுங்கள். ஒவ்வோர் அடியையும் அர்த்தமாக்குங்கள்.',
+  'Every kilometre builds belief.': 'ஒவ்வொரு கிலோமீட்டரும் நம்பிக்கையை வளர்க்கிறது.',
+  'Find your rhythm. Own your run.': 'உங்கள் தாளத்தைக் கண்டறியுங்கள். உங்கள் ஓட்டத்தை அனுபவியுங்கள்.',
+  'Run for hope. Carry it forward.': 'நம்பிக்கைக்காக ஓடுங்கள். அதை முன்னெடுத்துச் செல்லுங்கள்.',
+  'The finish begins with you.': 'நிறைவுக்கான தொடக்கம் நீங்களே.',
   'No overall participant limit.': 'மொத்தப் பங்கேற்பாளர் எண்ணிக்கைக்கு வரம்பில்லை.',
   'Registration records include participant and printing names, date of birth, prize division, contact and address details, category, T-shirt size, payment references, registration number and dated consent to the event rules.': 'பதிவுகளில் பங்கேற்பாளர் பெயர், அச்சிடும் பெயர், பிறந்த தேதி, பரிசுப் பிரிவு, தொடர்பு மற்றும் முகவரி விவரங்கள், ஓட்டப் பிரிவு, டி-சர்ட் அளவு, கட்டணக் குறிப்புகள், பதிவு எண் மற்றும் நிகழ்வு விதிகளுக்கான தேதியிட்ட ஒப்புதல் ஆகியவை அடங்கும்.',
   'ON THE TRACK': 'ஓட்டப்பாதையில்', 'START': 'தொடக்கம்', 'FINISH': 'நிறைவு',
