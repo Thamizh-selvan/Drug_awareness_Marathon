@@ -122,7 +122,9 @@ test('admin records single and school cash entries and edits player details', as
   expect(requests[0]).toMatchObject({ cash_received: true, participants: [player] });
   await page.locator('#close-cash').click();
   await expect(page.locator('#registration-rows')).toContainText('PAID BY CASH');
+  await expect(page.locator('#registration-rows tr').first().locator('td').nth(6)).toHaveText('AK 260001');
   await page.getByRole('button', { name: 'Details for Cash Runner', exact: true }).click();
+  await expect(page.locator('#detail-values dt').filter({ hasText: /^Bib$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText('AK 260001');
   expect(await page.locator('#detail-values .printing-name').textContent()).toBe(player.tshirt_name);
   await page.locator('#edit-participant').click();
   await expect(page.locator('#edit-form [name="category"]')).toBeDisabled();
@@ -131,6 +133,9 @@ test('admin records single and school cash entries and edits player details', as
   await page.locator('#edit-form button[type="submit"]').click();
   await expect(page.locator('#registration-rows')).toContainText('Corrected Cash Runner');
   await expect(page.locator('#registration-rows')).toContainText('AK 260001');
+  await page.reload();
+  await expect(page.locator('#registration-rows tr').first().locator('td').nth(6)).toHaveText('AK 260001');
+  await page.screenshot({ path: 'artifacts/admin/cash-bib-numbers.png', fullPage: true });
   await page.locator('#new-cash').click();
   await page.locator('#cash-form [name="group_name"]').fill('School Two');
   await page.locator('#cash-form [name="receipt_reference"]').fill('RECEIPT-002');
@@ -146,10 +151,36 @@ test('admin records single and school cash entries and edits player details', as
   expect(requests[1].participants).toHaveLength(50);
   expect(requests[1].request_key).not.toBe(requests[0].request_key);
   await page.locator('#close-cash').click();
+  await expect(page.locator('#registration-rows tr').nth(1).locator('td').nth(6)).toHaveText('AK 260002');
   signedIn = false;
   await page.locator('#refresh').click();
   await expect(page.locator('#login-view')).toBeVisible();
   await expect(page.locator('#cash-preview')).toBeEmpty();
   await expect(page.locator('#cash-results')).toBeEmpty();
   await expect(page.locator('#cash-form [name="group_name"]')).toHaveValue('');
+});
+
+test('admin BIB fallback is limited to paid cash and preserves existing bibs', async ({ page }) => {
+  const cases = [
+    { source: 'cash', status: 'PAID_CASH', bib: null, registration_number: 'AK 260010', expected: 'AK 260010' },
+    { source: 'cash', status: 'PAID_CASH', bib: null, registration_number: null, expected: '-' },
+    { source: 'cash', status: 'PAID_CASH', bib: 'LEGACY-001', registration_number: 'AK 260011', expected: 'LEGACY-001' },
+    { source: 'razorpay', status: 'PENDING', bib: null, registration_number: 'AK 260012', expected: '-' },
+    { source: 'razorpay', status: 'FAILED', bib: null, registration_number: 'AK 260013', expected: '-' },
+    { source: 'razorpay', status: 'CONFIRMED', bib: 'AK 260014', registration_number: 'AK 260014', expected: 'AK 260014' },
+    { source: 'razorpay', status: 'CONFIRMED', bib: 'TEST-000015', registration_number: 'AK 260015', expected: 'TEST-000015' },
+    { source: 'demo', status: 'success', bib: 'DEMO-000016', registration_number: null, expected: 'DEMO-000016' }
+  ];
+  const items = cases.map((entry, index) => ({ id: `bib-fixture-${index}`, name: `Fixture ${index}`, category: '3k', shirt_size: '36', amount_paise: 25000, currency: 'INR', email: '', created_at: '2026-12-04T00:00:00Z', refunded_paise: 0, ...entry }));
+  await page.route('**/api/admin/**', route => route.fulfill({ json: new URL(route.request().url()).pathname.endsWith('/session')
+    ? { csrf: 'bib-fixture-token', idle_seconds: 900 }
+    : { items, total: items.length } }));
+  await page.goto('/admin');
+  await expect(page.locator('#registration-rows tr')).toHaveCount(cases.length);
+  for (const [index, entry] of cases.entries()) {
+    await expect(page.locator('#registration-rows tr').nth(index).locator('td').nth(6)).toHaveText(entry.expected);
+    await page.getByRole('button', { name: `Details for Fixture ${index}`, exact: true }).click();
+    await expect(page.locator('#detail-values dt').filter({ hasText: /^Bib$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText(entry.expected);
+    await page.locator('#close-details').click();
+  }
 });

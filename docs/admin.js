@@ -90,6 +90,9 @@
     const element = document.createElement('td');
     element.textContent = value ?? '-'; row.append(element); return element;
   }
+  function displayBib(item) {
+    return item.bib || (item.source === 'cash' && item.status === 'PAID_CASH' ? item.registration_number : null);
+  }
   function render() {
     rows.replaceChildren();
     for (const [index, item] of items.entries()) {
@@ -102,7 +105,7 @@
       const email = document.createElement('small'); email.textContent = item.email; contact.append(email);
       cell(row, item.category.toUpperCase()); cell(row, item.shirt_size); cell(row, money(item.amount_paise, item.currency));
       const status = document.createElement('span'); status.className = `status ${item.status.toLowerCase()}`; status.textContent = item.status === 'PAID_CASH' ? 'PAID BY CASH' : item.status.replaceAll('_', ' ');
-      cell(row, '').append(status); cell(row, item.bib); cell(row, date(item.created_at));
+      cell(row, '').append(status); cell(row, displayBib(item)); cell(row, date(item.created_at));
       const button = document.createElement('button');
       button.type = 'button'; button.className = 'icon-button'; button.dataset.index = index;
       button.title = 'Registration details'; button.setAttribute('aria-label', `Details for ${item.name}`);
@@ -184,7 +187,7 @@
       ['Registration number', item.registration_number], ['School / group', item.group_name], ['Cash receipt', item.receipt_reference],
       ['Area name', item.area_name], ['Post', item.post], ['Taluk', item.taluk], ['District', item.district], ['PIN code', item.pincode],
       ['Source', item.source], ['Category', item.category.toUpperCase()], ['T-shirt size', item.shirt_size],
-      ['Amount', money(item.amount_paise, item.currency)], ['Payment status', item.status], ['Bib', item.bib],
+      ['Amount', money(item.amount_paise, item.currency)], ['Payment status', item.status], ['Bib', displayBib(item)],
       ['Registered', date(item.created_at)], ['Razorpay order', item.order_id], ['Razorpay payment', item.payment_id],
       ['Refunded', money(item.refunded_paise, item.currency)], ['Email status', item.email_status], ['PDF generated', item.pdf_ready ? 'Yes' : 'No']
     ];
