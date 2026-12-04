@@ -24,6 +24,15 @@ window.tamilMessages = {
   'Direction': 'திசை'
 };
 Object.assign(window.tamilMessages, {
+  'Hooray!': 'வாழ்த்துகள்!',
+  'Expand map': 'வரைபடத்தை விரிவாக்கவும்',
+  'Collapse map': 'வரைபடத்தைச் சுருக்கவும்',
+  'Expanded course map': 'விரிவாக்கப்பட்ட ஓட்டப்பாதை வரைபடம்',
+  'Terms & Conditions': 'விதிமுறைகள் மற்றும் நிபந்தனைகள்',
+  'Not yet accepted': 'இன்னும் ஏற்கப்படவில்லை',
+  'Accepted': 'ஏற்கப்பட்டது',
+  'Close terms': 'விதிமுறைகளை மூடவும்',
+  'Agree and continue': 'ஏற்றுக்கொண்டு தொடரவும்',
   'Payment successful. You are in!': 'கட்டணம் வெற்றிகரமாகச் செலுத்தப்பட்டது. உங்கள் இடம் உறுதி!',
   'Test payment successful.': 'சோதனைக் கட்டணம் வெற்றிகரமாகச் செலுத்தப்பட்டது.',
   'T-shirt number': 'டி-சர்ட் எண்',

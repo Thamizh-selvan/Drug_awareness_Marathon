@@ -2,6 +2,28 @@
   const container = document.getElementById('route-map');
   const status = document.getElementById('route-map-status');
   const fit = document.getElementById('route-fit');
+  const expand = document.getElementById('route-expand');
+  const expandedMap = document.getElementById('route-expanded');
+  const mapView = document.getElementById('route-view');
+  function updateExpansion(isExpanded) {
+    const label = isExpanded ? 'Collapse map' : 'Expand map';
+    expand.setAttribute('aria-expanded', String(isExpanded));
+    expand.setAttribute('aria-label', label);
+    expand.title = label;
+    expand.querySelector('img').src = `https://unpkg.com/lucide-static@0.468.0/icons/${isExpanded ? 'minimize' : 'maximize'}.svg`;
+  }
+  expand.addEventListener('click', () => {
+    if (expandedMap.open) { expandedMap.close(); return; }
+    expandedMap.append(mapView);
+    expandedMap.showModal();
+    updateExpansion(true);
+    expand.focus();
+  });
+  expandedMap.addEventListener('close', () => {
+    document.getElementById('route-map-home').append(mapView);
+    updateExpansion(false);
+    expand.focus({ preventScroll: true });
+  });
   const points = document.getElementById('route-points');
   const files = new Map();
   const routeConfig = window.publicEvent.routes;
@@ -104,7 +126,7 @@
       const otherData = otherCategory ? await loadRoute(otherCategory).catch(() => null) : null;
       if (current !== requestNumber) return;
       if (!map) {
-        map = leaflet.map(container, { scrollWheelZoom: false });
+        map = leaflet.map(container, { scrollWheelZoom: false, zoomAnimation: false });
         leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
           maxZoom: 19,
           attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -133,6 +155,7 @@
       container.setAttribute('aria-label', `${metadata.name || category.toUpperCase()} map with start, finish and checkpoints`);
       container.dataset.route = category;
       fit.disabled = false;
+      expand.disabled = false;
       fitRoute();
       const arrowIndex = Math.floor(line.geometry.coordinates.length * 0.35);
       const arrowFrom = line.geometry.coordinates[arrowIndex];

@@ -21,12 +21,55 @@ with TemporaryDirectory() as folder:
   await page.route('**/api/payments/config', route => route.fulfill({ json: { enabled: false, test_only: false, mode: 'live', amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR' } }));
 }
 
+async function acceptParticipantTerms(page) {
+  if (!await page.locator('#registration-terms').evaluate(element => element.open)) await page.locator('#terms-open').click();
+  await page.locator('[name="test-consent"]').check();
+  await page.locator('#terms-accept').click();
+}
+
 async function fillParticipantRules(page) {
   await page.locator('[name="test-tshirt_name"]').fill('  Tamil Runner  ');
   await page.locator('[name="test-date_of_birth"]').fill('2000-01-01');
   await page.locator('[name="test-prize_division"]').selectOption('girls');
-  await page.locator('[name="test-consent"]').check();
+  await acceptParticipantTerms(page);
 }
+
+test('Registration terms open in a compact dialog and require explicit acceptance', async ({ page }) => {
+  await useLivePages(page);
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#registration-terms')).not.toBeVisible();
+  await expect(page.locator('[name="test-consent"]')).not.toBeChecked();
+  await page.locator('#terms-open').click();
+  await expect(page.locator('#registration-terms')).toBeVisible();
+  await expect(page.locator('#registration-rules')).toContainText('no-refund');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[name="test-consent"]')).not.toBeChecked();
+  await expect(page.locator('#terms-open')).toBeFocused();
+  await page.locator('#terms-open').click();
+  await page.locator('[name="test-consent"]').check();
+  await page.locator('#terms-accept').click();
+  await expect(page.locator('#registration-terms')).not.toBeVisible();
+  await expect(page.locator('#consent-state')).toHaveText('Accepted');
+  await page.locator('#test-new').click();
+  await expect(page.locator('[name="test-consent"]')).not.toBeChecked();
+  await expect(page.locator('#consent-state')).toHaveText('Not yet accepted');
+  await page.locator('[name="test-date_of_birth"]').fill('2015-01-01');
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const language of ['en', 'ta']) {
+      if (await page.locator('html').getAttribute('lang') !== language) await page.locator('#language-toggle').click();
+      await page.locator('#terms-open').click();
+      await expect(page.locator('#registration-guardian-declaration')).toBeVisible();
+      expect(await page.locator('.terms-body').evaluate(element => element.scrollTop)).toBe(0);
+      expect(await page.locator('#registration-terms').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await mkdir(`artifacts/usability/${width}`, { recursive: true });
+      await page.locator('#registration-terms').screenshot({ path: `artifacts/usability/${width}/terms-${language}.png` });
+      await page.locator('#terms-close').click();
+      await expect(page.locator('#terms-open')).toBeFocused();
+      await page.locator('#test-registration').screenshot({ path: `artifacts/usability/${width}/compact-form-${language}.png`, style: '.track { visibility: hidden; }' });
+    }
+  }
+});
 
 test('Rules leave the track visible beside the text on mobile and desktop', async ({ page }) => {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
@@ -56,6 +99,106 @@ test('Rules leave the track visible beside the text on mobile and desktop', asyn
       await page.screenshot({ path: `artifacts/rules-track/${width}/${language}.png` });
     }
   }
+});
+
+test('Map expansion fills the viewport and keeps both routes interactive', async ({ page }) => {
+  await useLivePages(page);
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.locator('#route').scrollIntoViewIfNeeded();
+    await expect(page.locator('#route-expand')).toBeEnabled();
+    const normal = await page.locator('#route-map').boundingBox();
+    await page.locator('#route-expand').click();
+    await expect(page.locator('#route-expanded')).toBeVisible();
+    await expect(page.locator('#route-expand')).toHaveAttribute('aria-expanded', 'true');
+    await expect.poll(async () => (await page.locator('#route-map').boundingBox()).height).toBeGreaterThan(normal.height);
+    for (const category of ['3k', '7k']) {
+      await page.locator(`input[name="route-distance"][value="${category}"]`).check();
+      await expect(page.locator('#route-map')).toHaveAttribute('data-route', category);
+      await expect(page.locator('#route-map .leaflet-overlay-pane path')).toHaveCount(2);
+      await page.locator('#route-map .leaflet-control-zoom-in').click();
+      await expect(page.locator('#route-map')).not.toHaveClass(/leaflet-zoom-anim/);
+      await page.locator('#route-fit').click();
+      await expect.poll(() => page.locator('#route-map').evaluate(element => {
+        const bounds = element.getBoundingClientRect();
+        return [...element.querySelectorAll('.leaflet-overlay-pane path')].every(path => {
+          const route = path.getBoundingClientRect();
+          return route.left >= bounds.left && route.right <= bounds.right && route.top >= bounds.top && route.bottom <= bounds.bottom;
+        });
+      })).toBe(true);
+      await mkdir(`artifacts/usability/${width}`, { recursive: true });
+      await page.screenshot({ path: `artifacts/usability/${width}/expanded-map-${category}.png` });
+    }
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#route-expanded')).not.toBeVisible();
+    await expect(page.locator('#route-map-home #route-view')).toHaveCount(1);
+    await expect(page.locator('#route-expand')).toBeFocused();
+    await page.locator('#route-expand').click();
+    await page.locator('#route-expand').click();
+    await expect(page.locator('#route-expand')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('#route-map')).toHaveAttribute('data-route', '7k');
+  }
+});
+
+test('Mascot starts on the stripe, runs forward and celebrates through the finish ribbon', async ({ page }) => {
+  test.setTimeout(90000);
+  await useLivePages(page);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    const canvas = page.locator('#course-scene');
+    await expect(canvas).toHaveAttribute('data-mascot-loaded', 'true');
+    await expect.poll(() => canvas.evaluate(element => Math.abs(Number(element.dataset.runnerWorld) - Number(element.dataset.startLine)))).toBeLessThan(1);
+    const start = await canvas.evaluate(element => ({ world: Number(element.dataset.runnerWorld), horizontal: Number(element.dataset.runnerX), vertical: Number(element.dataset.runnerY) }));
+    expect(start.horizontal).toBeGreaterThan(0);
+    expect(start.horizontal).toBeLessThan(width);
+    expect(start.vertical).toBeGreaterThan(100);
+    expect(start.vertical).toBeLessThan(850);
+    const facePixels = await canvas.evaluate(element => {
+      const scale = (innerWidth <= 800 ? 68 : 88) / 240;
+      const density = element.width / document.documentElement.clientWidth;
+      const left = Number(element.dataset.runnerX) - 120 * scale + 75 * scale;
+      const top = Number(element.dataset.runnerY) - 275 * scale + 108 * scale;
+      const pixels = element.getContext('2d').getImageData(Math.round(left * density), Math.round(top * density), Math.round(70 * scale * density), Math.round(40 * scale * density)).data;
+      let light = 0;
+      let dark = 0;
+      for (let offset = 0; offset < pixels.length; offset += 4) {
+        if (pixels[offset] > 230 && pixels[offset + 1] > 230 && pixels[offset + 2] > 200) light++;
+        if (pixels[offset] < 50 && pixels[offset + 1] < 75 && pixels[offset + 2] < 70) dark++;
+      }
+      return { light, dark };
+    });
+    expect(facePixels.light).toBeGreaterThan(3);
+    expect(facePixels.dark).toBeGreaterThan(3);
+    await mkdir(`artifacts/usability/${width}`, { recursive: true });
+    await page.screenshot({ path: `artifacts/usability/${width}/mascot-start.png` });
+    await writeFile(`artifacts/usability/${width}/track-start.png`, Buffer.from(await canvas.evaluate(element => element.toDataURL('image/png').split(',')[1]), 'base64'));
+    await page.evaluate(() => window.scrollTo({ top: (document.documentElement.scrollHeight - innerHeight) * 0.45, behavior: 'instant' }));
+    await expect.poll(() => canvas.evaluate(element => Number(element.dataset.runnerWorld))).toBeGreaterThan(start.world + 100);
+    await expect(canvas).toHaveAttribute('data-finish-reached', 'false');
+    await page.screenshot({ path: `artifacts/usability/${width}/mascot-running.png` });
+    await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+    await expect(canvas).toHaveAttribute('data-finish-reached', 'true');
+    await expect.poll(() => canvas.evaluate(element => Math.abs(Number(element.dataset.runnerWorld) - Number(element.dataset.finishLine)))).toBeLessThan(1);
+    await expect(page.locator('#course-percent')).toHaveText('100%');
+    await page.screenshot({ path: `artifacts/usability/${width}/mascot-finish.png` });
+    await writeFile(`artifacts/usability/${width}/track-finish.png`, Buffer.from(await canvas.evaluate(element => element.toDataURL('image/png').split(',')[1]), 'base64'));
+    const finish = await canvas.evaluate(element => ({ horizontal: Number(element.dataset.runnerX), vertical: Number(element.dataset.runnerY) }));
+    expect(finish.horizontal).toBeGreaterThan(0);
+    expect(finish.horizontal).toBeLessThan(width);
+    expect(finish.vertical).toBeGreaterThan(100);
+    expect(finish.vertical).toBeLessThan(850);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(canvas).toHaveAttribute('data-runner-visible', 'false');
+    await page.screenshot({ path: `artifacts/usability/${width}/track-reduced-motion.png` });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+  }
+  expect(errors).toEqual([]);
 });
 
 test('Tamil language switch translates rules and checkout without changing participant input', async ({ page }) => {
@@ -158,7 +301,9 @@ test('Live checkout separates test history and confirms only from server state',
   await page.locator('[name="test-phone"]').fill('9000090000');
   await page.locator('[name="test-shirt"]').selectOption('36');
   for (const [field, value] of Object.entries({ area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109' })) await page.locator(`[name="test-${field}"]`).fill(value);
-  await page.locator('#test-pay').click();
+  await page.locator('#terms-open').click();
+  await page.locator('#test-registration').evaluate(form => form.requestSubmit());
+  await expect(page.locator('#registration-terms')).not.toBeVisible();
   await expect(page.locator('#test-payment-status')).toContainText('நிலுவையில் உள்ளது');
   await expect(page.locator('#test-confirmation')).toBeHidden();
   await expect(page.locator('#test-registration-number')).toHaveText(`பதிவு குறிப்பு: ${identifier}`);
@@ -624,17 +769,21 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   await page.locator('[name="test-category"]').selectOption('7k');
   await expect(page.locator('#test-amount')).toContainText('300.00');
   await page.locator('[name="test-shirt"]').selectOption('50');
-  await page.locator('[name="test-consent"]').check();
   await page.locator('[name="test-phone"]').fill('123');
   await page.locator('#test-pay').click();
   expect(submitted).toBeUndefined();
   await page.locator('[name="test-phone"]').fill('9000090000');
+  await page.locator('#terms-open').click();
   await page.locator('[name="test-consent"]').uncheck();
+  await page.locator('#terms-close').click();
   await page.locator('#test-pay').click();
   expect(submitted).toBeUndefined();
-  await page.locator('[name="test-consent"]').check();
+  await expect(page.locator('#registration-terms')).toBeVisible();
+  await acceptParticipantTerms(page);
   await page.locator('[name="test-date_of_birth"]').fill('2011-12-28');
+  await page.locator('#terms-open').click();
   await expect(page.locator('#registration-guardian-declaration')).toBeVisible();
+  await page.locator('#terms-close').click();
   await page.locator('#test-pay').click();
   expect(submitted).toBeUndefined();
   await page.locator('[name="test-date_of_birth"]').fill('2000-01-01');
@@ -683,7 +832,7 @@ test('Razorpay sandbox checkout smoke', async ({ page }) => {
     await page.locator('[name="test-phone"]').fill('9000090000');
     await page.locator('[name="test-category"]').selectOption(category);
     await page.locator('[name="test-shirt"]').selectOption(size);
-    await page.locator('[name="test-consent"]').check();
+    await acceptParticipantTerms(page);
     const pending = page.waitForResponse(response => response.url().endsWith('/api/registrations') && response.request().method() === 'POST');
     await page.locator('#test-pay').click();
     const response = await pending;

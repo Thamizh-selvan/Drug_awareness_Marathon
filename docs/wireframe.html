@@ -136,6 +136,13 @@
     .route-options input { accent-color: #1a1a1a; }
     .route-fit { width: 48px; height: 48px; display: grid; place-items: center; background: #102b23; border: 1px solid #a3b5ac; border-radius: 4px; }
     .route-fit img { filter: invert(1); }
+    .route-tools { display: flex; gap: 8px; }
+    #route-expanded { width: 100%; max-width: none; height: 100vh; height: 100dvh; max-height: none; margin: 0; padding: 16px; border: 0; border-radius: 0; background: #133c33; color: #f4f8f5; }
+    #route-expanded::backdrop { background: #071d17; }
+    #route-expanded[open], #route-expanded #route-view { display: flex; flex-direction: column; }
+    #route-expanded #route-view { flex: 1; min-height: 0; }
+    #route-expanded .route-toolbar, #route-expanded .route-status { flex-shrink: 0; }
+    #route-expanded .route-map { flex: 1; min-height: 150px; height: auto; }
     .route-map { height: 460px; width: 100%; position: relative; isolation: isolate; overflow: hidden; z-index: 0; border: 1px solid #afc2b5; background: #e4ece5; color: #182521; border-radius: 4px; }
     .route-map .leaflet-control-attribution { font-size: 10px; max-width: 100%; }
     .route-map .leaflet-control a { min-width: 36px; min-height: 36px; line-height: 36px; }
@@ -161,6 +168,22 @@
     @media (prefers-reduced-motion: reduce) { .medal-card::after { display: none; } }
     .registration { background: transparent; }
     #test-registration { max-width: 520px; background: #133c33; }
+    body:has(dialog[open]) { overflow: hidden; }
+    .terms-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+    .terms-summary a { padding: 10px 0; text-decoration: underline; }
+    #consent-state { font-size: 13px; }
+    #registration-terms { width: min(740px, calc(100% - 24px)); max-height: 90vh; max-height: 90dvh; padding: 0; color: #f4f8f5; background: #133c33; border: 1px solid #a3b5ac; border-radius: 6px; }
+    #registration-terms[open] { display: flex; flex-direction: column; }
+    #registration-terms::backdrop { background: #071d17c9; }
+    .terms-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px; border-bottom: 1px solid #a3b5ac; }
+    .terms-header h2 { margin: 0; font-size: 22px; line-height: 1.4; overflow-wrap: anywhere; }
+    #terms-title { font-size: 20px; line-height: 1.55; }
+    .terms-header button { flex-shrink: 0; }
+    .terms-body { min-height: 0; padding: 16px; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+    .terms-body h2 { font-size: 24px; }
+    .terms-body h3 { font-size: 19px; }
+    .terms-body ul { padding-left: 22px; }
+    .terms-footer { padding: 12px 16px; border-top: 1px solid #a3b5ac; }
     #rules .inner { width: calc(51vw - 64px); padding-right: 24px; overflow-wrap: anywhere; }
     #legal { background: #133c33; }
     .printing-name { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -238,8 +261,10 @@
     .checkout :focus-visible { outline-color: var(--blue); }
     .mascot-hero { position: absolute; top: 138px; right: 3%; width: 180px; text-align: center; text-decoration: none; }
     .mascot-hero img { width: 180px; height: 225px; filter: drop-shadow(0 10px 4px #0004); }
+    body:has(#course-scene[data-mascot-loaded="true"][data-runner-visible="true"]) .mascot-hero { display: none; }
     .mascot-hero span { display: block; font-weight: bold; font-size: 14px; text-shadow: 0 2px 5px #000; }
     .mascot-story { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 28px; margin: 32px 0; }
+    .mascot-story > div { min-width: 0; overflow-wrap: anywhere; }
     .mascot-story img { width: 150px; height: 188px; }
     .mascot-story h3 { color: var(--gold); font-size: 28px; }
     .mascot-story p { margin-bottom: 0; }
@@ -347,15 +372,17 @@
       </div></section>
       <section id="route"><div class="inner">
         <div class="section-heading"><h2>Know the course</h2><span class="marker">02 / 2K</span></div>
-        <div class="route-toolbar">
+        <div id="route-map-home"><div id="route-view"><div class="route-toolbar">
           <fieldset><legend>Route distance</legend><div class="route-options">
             <label><input type="radio" name="route-distance" value="3k" checked>3K</label>
             <label><input type="radio" name="route-distance" value="7k">7K</label>
           </div></fieldset>
-          <button id="route-fit" class="route-fit" type="button" title="Fit whole route" aria-label="Fit whole route" disabled><img src="https://unpkg.com/lucide-static@0.468.0/icons/maximize.svg" alt="" width="22" height="22"></button>
+          <div class="route-tools"><button id="route-fit" class="route-fit" type="button" title="Fit whole route" aria-label="Fit whole route" disabled><img src="https://unpkg.com/lucide-static@0.468.0/icons/scan.svg" alt="" width="22" height="22"></button>
+          <button id="route-expand" class="route-fit" type="button" title="Expand map" aria-label="Expand map" aria-haspopup="dialog" aria-controls="route-expanded" aria-expanded="false" disabled><img src="https://unpkg.com/lucide-static@0.468.0/icons/maximize.svg" alt="" width="22" height="22"></button></div>
         </div>
         <div id="route-map" class="route-map" role="region" aria-label="Course map" aria-describedby="route-map-status"></div>
         <p id="route-map-status" class="route-status" role="status">Loading course map...</p>
+        </div></div><dialog id="route-expanded" aria-label="Expanded course map"></dialog>
         <div class="route-summary" aria-live="polite"><h3 id="route-title">3K course</h3><dl class="route-metrics"><div><dt>Distance</dt><dd id="route-distance">--</dd></div><div><dt>Elevation gain</dt><dd id="route-elevation">--</dd></div><div><dt>Direction</dt><dd id="route-direction">--</dd></div></dl></div>
         <figure id="route-profile" class="route-profile" aria-label="Course elevation profile"></figure>
         <h3>Course checkpoints</h3><ul id="route-points" class="route-points"></ul>
@@ -392,7 +419,10 @@
           <label class="field">PIN code<input name="test-pincode" inputmode="numeric" pattern="[1-9][0-9]{5}" minlength="6" maxlength="6" required autocomplete="off"></label>
           <label class="field">Category<select name="test-category">{% for category in data.categories %}<option value="{{ category.id }}" data-min-age="{{ category.min_age }}">{{ category.label }} / INR {{ category.fee_inr }} / {% if category.min_age == 0 %}All ages; U-15 prizes{% else %}{{ category.min_age }}+{% endif %}</option>{% endfor %}</select></label>
           <label class="field">T-shirt size<select name="test-shirt" required><option value="">Choose size</option>{% for size in data.registration.tshirt_sizes %}<option>{{ size }}</option>{% endfor %}</select></label>
-          <div id="registration-rules">
+          <p class="terms-summary"><a id="terms-open" href="/terms" aria-haspopup="dialog" aria-controls="registration-terms">Terms &amp; Conditions</a><span id="consent-state" role="status">Not yet accepted</span></p>
+          <dialog id="registration-terms" aria-labelledby="terms-title">
+          <div class="terms-header"><h2 id="terms-title">Terms &amp; Conditions</h2><button id="terms-close" class="route-fit" type="button" title="Close terms" aria-label="Close terms" autofocus><img src="https://unpkg.com/lucide-static@0.468.0/icons/x.svg" alt="" width="22" height="22"></button></div>
+          <div class="terms-body"><div id="registration-rules">
             {% include 'event-rules.html' %}
             <h3>Participant declaration</h3>
             <p>By accepting below, I confirm that the participant details and exact T-shirt printing name are correct, the supplied WhatsApp number is active, and I have followed <a href="{{ organiser.instagram_url }}" target="_blank" rel="noopener noreferrer">{{ organiser.instagram_label }}</a>. These are self-confirmations, not verified account checks.</p>
@@ -400,6 +430,8 @@
             <p>{% if live_payments %}I consent to using the supplied participant details for registration, payment processing and event communications as described in the {% else %}This checkout is a test, not a valid race entry or real payment. I consent to storing these fictional test details and receiving a test confirmation email when delivery is configured, as described in the {% endif %}<a href="/privacy" target="_blank" rel="noopener">privacy information</a>.</p>
           </div>
           <label class="demo-consent"><input name="test-consent" type="checkbox" required><span>I have read and accept all the rules and declarations above, including the no-refund policy and, where applicable, parent/guardian consent.</span></label>
+          </div><div class="terms-footer"><button id="terms-accept" class="demo-button" type="button" disabled>Agree and continue</button></div>
+          </dialog>
           <button id="test-pay" class="demo-button" type="submit" disabled>{{ 'Pay registration fee' if live_payments else 'Open Razorpay test checkout' }}</button>
         </form>
         <p id="test-registration-number" hidden></p><p id="test-payment-status" role="status">{{ 'Checking checkout availability...' if live_payments else 'Checking test checkout availability...' }}</p>

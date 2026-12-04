@@ -13,8 +13,14 @@
     <path d="m110 219-3 28" stroke="#fff9e9" stroke-width="4"/>
     <path d="M118 39c-21 0-31-15-29-28 17-3 31 9 29 28Z" fill="#7bc77a" stroke-width="4"/>
     <path d="M119 38c1-22 13-31 30-30 0 18-12 30-30 30Z" fill="#b4db85" stroke-width="4"/>
-    <path d="M89 124v7M128 127v7" stroke-width="6"/>
-    <path d="M93 148q14 17 30 1" stroke-width="5"/>
+    <path d="M78 108q12-7 23 0M118 111q12-7 23 0" stroke-width="4"/>
+    <ellipse class="mascot-eye" cx="91" cy="126" rx="12" ry="15" fill="white" stroke-width="3"/>
+    <ellipse class="mascot-eye" cx="130" cy="129" rx="12" ry="15" fill="white" stroke-width="3"/>
+    <ellipse cx="94" cy="129" rx="5" ry="8" fill="#142e26" stroke="none"/>
+    <ellipse cx="133" cy="132" rx="5" ry="8" fill="#142e26" stroke="none"/>
+    <circle cx="96" cy="126" r="2" fill="white" stroke="none"/>
+    <circle cx="135" cy="129" r="2" fill="white" stroke="none"/>
+    <path d="M94 150q14 22 30 1Z" fill="#fff9e9" stroke-width="4"/>
     <path d="m104 173 5 5 12-11" stroke="#2e7d32" stroke-width="6"/>
   </g>
   <path d="m55 43-8-10m121 171 12 2M23 221l-12 6" stroke="#fff9e9" stroke-width="4" stroke-linecap="round"/>

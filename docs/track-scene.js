@@ -22,6 +22,10 @@
   let density = 1;
   let frame = 0;
   let markers = [];
+  let finishStarted = null;
+  const mascot = new Image();
+  mascot.addEventListener('load', schedule);
+  mascot.src = 'mascot.svg';
 
   function centerAt(distance) {
     const mobile = viewportWidth <= 800;
@@ -44,6 +48,24 @@
     const scrollTop = window.scrollY;
     const mobile = viewportWidth <= 800;
     const trackWidth = viewportWidth * (mobile ? 0.66 : 0.62);
+    const maxScroll = Math.max(1, document.documentElement.scrollHeight - viewportHeight);
+    const progress = Math.max(0, Math.min(1, scrollTop / maxScroll));
+    const selected = document.querySelector('input[name="category"]:checked');
+    const laneIndex = (selected === document.querySelector('input[name="category"]') ? 0.5 : 1.5) + (mobile ? 0 : 1);
+    const laneOffset = trackWidth * laneIndex / 6;
+    const distances = markers.map((marker, index) => index === 0
+      ? Math.min(marker.top + 370, viewportHeight * 0.65)
+      : index === markers.length - 1
+        ? Math.min(document.documentElement.scrollHeight - 120, Math.max(marker.top + 100, maxScroll + viewportHeight * 0.62))
+        : marker.top + 100);
+    const startDistance = distances[0] || 0;
+    const finishDistance = distances.at(-1) || startDistance;
+    const runnerDistance = startDistance + (finishDistance - startDistance) * progress;
+    const runnerHorizontal = centerAt(runnerDistance) - trackWidth / 2 + Math.cos(-0.12) * laneOffset;
+    const runnerFeet = runnerDistance + Math.sin(-0.12) * laneOffset;
+    const finished = progress >= 0.995;
+    if (!finished) finishStarted = null;
+    else if (finishStarted === null) finishStarted = performance.now();
     context.setTransform(density, 0, 0, density, 0, -scrollTop * density);
     context.fillStyle = '#133c33';
     context.fillRect(0, scrollTop, viewportWidth, viewportHeight);
@@ -71,7 +93,7 @@
     context.fillStyle = shade;
     context.fillRect(0, scrollTop, viewportWidth, viewportHeight);
     markers.forEach((marker, index) => {
-      const distance = marker.top + (index === 0 ? 370 : 100);
+      const distance = distances[index];
       if (distance < scrollTop - 100 || distance > scrollTop + viewportHeight + 100) return;
       const left = centerAt(distance) - trackWidth / 2;
       context.save();
@@ -83,44 +105,61 @@
           context.fillStyle = stripe % 2 ? '#172b24' : '#fff4df';
           context.fillRect(stripe * trackWidth / 12, 0, trackWidth / 12, 18);
         }
+        if (index === markers.length - 1) {
+          context.fillStyle = '#fff4df';
+          context.fillRect(0, -74, 4, 94);
+          context.fillRect(trackWidth - 4, -74, 4, 94);
+          context.fillStyle = '#ffc20e';
+          if (finished) {
+            context.beginPath();
+            context.moveTo(0, -56); context.lineTo(laneOffset - 14, -38);
+            context.lineTo(laneOffset - 26, -19); context.lineTo(0, -34); context.closePath(); context.fill();
+            context.beginPath();
+            context.moveTo(laneOffset + 14, -38); context.lineTo(trackWidth, -56);
+            context.lineTo(trackWidth, -34); context.lineTo(laneOffset + 26, -19); context.closePath(); context.fill();
+          } else context.fillRect(0, -56, trackWidth, 22);
+        }
       } else {
         context.fillRect(0, 0, trackWidth, 3);
       }
       context.font = `bold ${mobile ? 26 : 60}px Impact, sans-serif`;
       context.fillStyle = '#fff4df';
       const labelWidth = window.siteI18n.language === 'ta' ? Math.min(trackWidth * 0.85, Math.max(24, viewportWidth - left - trackWidth * 0.1 - 16)) : trackWidth * 0.85;
-      context.fillText(window.siteI18n.t(marker.label), trackWidth * 0.1, -18, labelWidth);
+      context.fillText(window.siteI18n.t(marker.label), trackWidth * 0.1, index === markers.length - 1 ? -86 : -18, labelWidth);
       context.restore();
     });
-    if (!reducedMotion.matches) {
-      const runnerDistance = scrollTop + viewportHeight * 0.72;
-      const selected = document.querySelector('input[name="category"]:checked');
-      const laneIndex = (selected === document.querySelector('input[name="category"]') ? 0.5 : 1.5) + (mobile ? 0 : 1);
-      const runnerHorizontal = centerAt(runnerDistance) - trackWidth / 2 + trackWidth * laneIndex / 6;
+    if (!reducedMotion.matches && mascot.complete && mascot.naturalWidth && document.body.dataset.page === 'home') {
       context.save();
-      context.translate(runnerHorizontal, runnerDistance);
-      context.scale(mobile ? 0.75 : 1.2, mobile ? 0.75 : 1.2);
-      const stride = Math.sin(scrollTop / 42) * 7;
-      context.strokeStyle = '#132921';
-      context.lineWidth = 6;
-      context.lineCap = 'round';
-      context.beginPath();
-      context.moveTo(-5, 10); context.lineTo(-8, 25 + stride);
-      context.moveTo(5, 10); context.lineTo(8, 25 - stride);
-      context.stroke();
-      context.strokeStyle = '#f5cfad';
-      context.lineWidth = 4;
-      context.beginPath();
-      context.moveTo(-9, -5); context.lineTo(-15, 6 - stride);
-      context.moveTo(9, -5); context.lineTo(15, 6 + stride);
-      context.stroke();
-      context.fillStyle = '#ffc20e';
-      context.fillRect(-9, -10, 18, 24);
-      context.fillStyle = '#17241f';
-      context.beginPath(); context.arc(0, -15, 7, 0, Math.PI * 2); context.fill();
+      context.translate(runnerHorizontal, runnerFeet);
+      const mascotWidth = mobile ? 68 : 88;
+      const mascotHeight = mascotWidth * 1.25;
+      const stride = finished ? 0 : Math.sin(scrollTop / 42) * 0.06;
+      context.rotate(stride);
+      context.drawImage(mascot, -mascotWidth / 2, -mascotHeight * 275 / 300, mascotWidth, mascotHeight);
       context.restore();
+      if (finished) {
+        context.save();
+        context.font = `bold ${mobile ? 16 : 22}px "Trebuchet MS", sans-serif`;
+        context.textAlign = 'center';
+        context.fillStyle = '#ffffff';
+        context.strokeStyle = '#133c33';
+        context.lineWidth = 5;
+        const cheer = window.siteI18n.t('Hooray!');
+        context.strokeText(cheer, runnerHorizontal, runnerFeet - mascotHeight - 30, mobile ? 95 : 160);
+        context.fillText(cheer, runnerHorizontal, runnerFeet - mascotHeight - 30, mobile ? 95 : 160);
+        const elapsed = Math.min(1, (performance.now() - finishStarted) / 1400);
+        context.globalAlpha = 1 - elapsed;
+        const colors = ['#ffc20e', '#ffffff', '#65d6a5', '#e77fa0'];
+        for (let piece = 0; piece < 28; piece++) {
+          context.fillStyle = colors[piece % colors.length];
+          const spread = Math.sin(piece * 2.4) * (mobile ? 60 : 100) * elapsed;
+          const height = -mascotHeight - Math.abs(Math.cos(piece * 1.7)) * 80 + elapsed * 120;
+          context.fillRect(runnerHorizontal + spread, runnerFeet + height, 5, 8);
+        }
+        context.restore();
+        if (elapsed < 1) schedule();
+      }
     }
-    const progress = Math.min(1, scrollTop / Math.max(1, document.documentElement.scrollHeight - viewportHeight));
     const active = markers.reduce((current, marker, index) => marker.top <= scrollTop + viewportHeight * 0.4 ? index : current, 0);
     links.forEach((link, index) => {
       if (index === active) link.setAttribute('aria-current', 'location');
@@ -130,6 +169,13 @@
     document.getElementById('course-percent').textContent = Math.round(progress * 100) + '%';
     canvas.dataset.worldOffset = String(scrollTop);
     canvas.dataset.runnerVisible = String(!reducedMotion.matches);
+    canvas.dataset.mascotLoaded = String(Boolean(mascot.complete && mascot.naturalWidth));
+    canvas.dataset.runnerX = runnerHorizontal.toFixed(2);
+    canvas.dataset.runnerY = (runnerFeet - scrollTop).toFixed(2);
+    canvas.dataset.runnerWorld = runnerFeet.toFixed(2);
+    canvas.dataset.startLine = (startDistance + Math.sin(-0.12) * laneOffset).toFixed(2);
+    canvas.dataset.finishLine = (finishDistance + Math.sin(-0.12) * laneOffset).toFixed(2);
+    canvas.dataset.finishReached = String(finished);
   }
 
   function schedule() {

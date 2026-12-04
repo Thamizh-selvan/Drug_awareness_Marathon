@@ -71,6 +71,30 @@
     setTimeout(() => burst.remove(), 1500);
   }
   const confirmations = ['rules_acknowledged', 'no_refund_acknowledged', 'instagram_confirmed', 'whatsapp_confirmed'];
+  const consent = form.elements.namedItem('test-consent');
+  const terms = document.getElementById('registration-terms');
+  const termsOpen = document.getElementById('terms-open');
+  const termsAccept = document.getElementById('terms-accept');
+  function updateConsent() {
+    termsAccept.disabled = !consent.checked;
+    document.getElementById('consent-state').textContent = consent.checked ? 'Accepted' : 'Not yet accepted';
+  }
+  function openTerms() {
+    if (!terms.open) {
+      terms.showModal();
+      terms.querySelector('.terms-body').scrollTop = 0;
+    }
+  }
+  termsOpen.addEventListener('click', event => { event.preventDefault(); openTerms(); });
+  document.getElementById('terms-close').addEventListener('click', () => terms.close());
+  termsAccept.addEventListener('click', () => { if (consent.checked) terms.close(); });
+  terms.addEventListener('close', () => { updateConsent(); termsOpen.focus({ preventScroll: true }); });
+  consent.addEventListener('change', updateConsent);
+  consent.addEventListener('invalid', () => {
+    if ([...form.elements].every(field => field === consent || !field.willValidate || field.validity.valid)) openTerms();
+  });
+  form.addEventListener('reset', () => queueMicrotask(updateConsent));
+  updateConsent();
   function requiresGuardian() {
     const birthday = form.elements.namedItem('test-date_of_birth').value;
     const eventDate = form.dataset.eventDate;
@@ -149,6 +173,7 @@
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (!ready || !form.reportValidity()) return;
+    if (terms.open) terms.close();
     submit.disabled = true; confirmation.hidden = true;
     clearTimeout(timer); statusRequest++;
     document.getElementById('test-new').disabled = true;
