@@ -71,7 +71,7 @@ test('Tamil language switch translates rules and checkout without changing parti
   await page.locator('#route').scrollIntoViewIfNeeded();
   await expect(page.locator('#route-map')).toHaveAttribute('data-route', '3k');
   await expect(page.locator('#route-title')).toHaveText('3K: 3.4 கி.மீ. சுற்றுப்பாதை');
-  await expect(page.locator('#route-gpx')).toHaveText('3K GPX கோப்பைப் பதிவிறக்கவும்');
+  await expect(page.locator('#route-gpx, #route-geojson')).toHaveCount(0);
   await expect(page.locator('#printing-name-preview')).toHaveText('  Distance  ', { useInnerText: false });
   await page.locator('#language-toggle').click();
   await expect(page.locator('#registration-rules h2')).toHaveText('Rules & Regulations');
@@ -382,8 +382,8 @@ test('Tamil layouts fit mobile and desktop and translate both map routes', async
 });
 
 test('race countdown ticks to the confirmed IST start and never becomes negative', async ({ page }) => {
-  await page.clock.install({ time: new Date('2026-12-27T01:29:55Z') });
-  await page.clock.pauseAt(new Date('2026-12-27T01:29:58Z'));
+  await page.clock.install({ time: new Date('2026-12-27T00:29:55Z') });
+  await page.clock.pauseAt(new Date('2026-12-27T00:29:58Z'));
   await page.goto('/');
   await expect(page.locator('.clock strong')).toHaveText(['00', '00', '00', '02']);
   await page.clock.runFor(1000);
@@ -391,6 +391,38 @@ test('race countdown ticks to the confirmed IST start and never becomes negative
   await page.clock.runFor(3000);
   await expect(page.locator('.clock strong')).toHaveText(['00', '00', '00', '00']);
   await expect(page.locator('.clock-note')).toHaveText('The race has started');
+});
+
+test('Production pages hide development content and keep the 6 AM course experience', async ({ page }) => {
+  test.setTimeout(90000);
+  await useLivePages(page);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    if (await page.locator('html').getAttribute('lang') === 'ta') await page.locator('#language-toggle').click();
+    await expect(page.locator('.hero-meta')).toContainText('Start: 6:00 AM IST');
+    await expect(page.locator('.clock')).toHaveAttribute('data-start', '2026-12-27T06:00:00+05:30');
+    expect(await page.locator('script[type="application/ld+json"]').evaluate(element => JSON.parse(element.textContent).startDate)).toBe('2026-12-27T06:00:00+05:30');
+    await expect(page.locator('a[href$="design.md"], a[href$="research.md"], #route-gpx, #route-geojson')).toHaveCount(0);
+    expect(await page.locator('body').innerText()).not.toMatch(/Design specification|Research notes|Association profile pending|Pledge count: awaiting launch|event-copy fixture|7:00 AM/);
+    await page.locator('#route').scrollIntoViewIfNeeded();
+    for (const category of ['3k', '7k']) {
+      await page.locator(`input[name="route-distance"][value="${category}"]`).check();
+      await expect(page.locator('#route-map')).toHaveAttribute('data-route', category);
+      await expect(page.locator('#route-map .leaflet-overlay-pane path')).toHaveCount(2);
+      await expect(page.locator('#route-profile svg')).toBeVisible();
+    }
+    await page.locator('#language-toggle').click();
+    await expect(page.locator('.hero-meta')).toContainText('காலை 6:00');
+    await expect(page.locator('#rules')).toContainText('காலை 6:00');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await mkdir(`artifacts/public-cleanup/${width}`, { recursive: true });
+    await page.locator('#start').screenshot({ path: `artifacts/public-cleanup/${width}/hero-ta.png` });
+    await page.locator('footer').screenshot({ path: `artifacts/public-cleanup/${width}/footer-ta.png` });
+  }
+  expect(errors).toEqual([]);
 });
 
 test('all public pages use the configured brand and named contacts', async ({ page, request }) => {

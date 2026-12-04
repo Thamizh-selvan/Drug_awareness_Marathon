@@ -121,7 +121,7 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
         yield
         engine.dispose()
 
-    application = FastAPI(title="Demo checkout", lifespan=lifespan, docs_url=None, redoc_url=None)
+    application = FastAPI(title="Demo checkout", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     limiter = Limiter(key_func=lambda: "shared-demo", enabled=bool(public_origin), storage_uri="memory://")
     application.state.limiter = limiter
     application.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
@@ -283,7 +283,7 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
         }
         structured = {
             "@context": "https://schema.org", "@type": "SportsEvent", "name": event["name_en"],
-            "startDate": event["date"], "url": origin + "/", "image": origin + "/brand/og-image.png",
+            "startDate": event["starts_at"], "url": origin + "/", "image": origin + "/brand/og-image.png",
             "location": {"@type": "Place", "name": event["venue"]},
             "organizer": {"@type": "SportsOrganization", "name": organiser["name_en"], "logo": origin + organiser["logo"], "sameAs": [organiser["instagram_url"]]},
             "description": "; ".join(f"{category.upper()}: {route['distance_m'] / 1000:.1f} km loop" for category, route in config["routes"].items()),
@@ -292,6 +292,7 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
         return templates.get_template("wireframe.html").render(
             data=settings.public(), event=event, organiser=organiser, contacts=config["contacts"],
             copy=copy, page=page, heading=headings[page], origin=origin, structured=structured,
+            start_time_label=datetime.strptime(event["start_time"], "%H:%M").strftime("%I:%M %p").lstrip("0"),
             live_payments=application.state.payment_mode == "live",
         )
 
@@ -314,7 +315,14 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
 
     install_payments(application, engine, config, public_origin or "http://127.0.0.1:8787", owner_hash, limiter)
     install_admin(application, engine, config, public_origin, registrations, payments)
-    application.mount("/", StaticFiles(directory=ROOT / "docs"), name="preview")
+
+    class PublicAssets(StaticFiles):
+        async def get_response(self, path, scope):
+            if Path(path).suffix.lower() not in {".js", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff", ".woff2", ".ttf"}:
+                raise HTTPException(404, "Not found.")
+            return await super().get_response(path, scope)
+
+    application.mount("/", PublicAssets(directory=ROOT / "docs"), name="public-assets")
     return application
 
 

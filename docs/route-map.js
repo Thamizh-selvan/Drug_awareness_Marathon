@@ -72,19 +72,14 @@
     if (layer) { layer.remove(); layer = null; }
     directionMarker?.remove();
     container.dataset.route = '';
-    for (const format of ['gpx', 'geojson']) {
-      const link = document.getElementById(`route-${format}`);
-      link.href = routeConfig[category][format];
-      link.textContent = `Download ${category.toUpperCase()} ${format === 'gpx' ? 'GPX' : 'GeoJSON'}`;
-    }
     if (location.protocol === 'file:') {
-      status.textContent = 'Open the HTTP preview for the interactive map. Route downloads remain available.';
+      status.textContent = 'The interactive map is unavailable. Course details remain available.';
       return;
     }
     status.textContent = `Loading ${category.toUpperCase()} course...`;
     let data;
     try { data = await loadRoute(category); }
-    catch { if (current === requestNumber) status.textContent = 'Course data is unavailable. Select the route again to retry, or use the downloads.'; return; }
+    catch { if (current === requestNumber) status.textContent = 'Course data is unavailable. Select the route again to retry.'; return; }
     if (current !== requestNumber) return;
     const line = data.features.find(feature => feature.geometry?.type === 'LineString');
     const metadata = line.properties || {};
@@ -115,7 +110,7 @@
           attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         }).on('tileerror', () => {
           tileFailure = true;
-          status.textContent = 'Street tiles are unavailable. The course line, checkpoints and downloads remain available.';
+          status.textContent = 'Street tiles are unavailable. The course line and checkpoints remain available.';
         }).addTo(map);
         new ResizeObserver(() => { map.invalidateSize({ pan: false }); fitRoute(); renderProfile(); }).observe(container);
       }
@@ -153,9 +148,9 @@
       directionMarker = leaflet.marker([arrowFrom[1], arrowFrom[0]], { icon: leaflet.divIcon({ html: arrow, className: '', iconSize: [28, 28], iconAnchor: [14, 14] }), title: 'Running direction', alt: 'Running direction' }).addTo(map);
       renderProfile = () => window.renderRouteProfile(line, routeConfig[category], leaflet, colors[category]);
       renderProfile();
-      status.textContent = tileFailure ? 'Street tiles are unavailable. Course data and downloads remain available.' : `${metadata.name || category.toUpperCase()} loaded. ${checkpoints.length} marked checkpoints.`;
+      status.textContent = tileFailure ? 'Street tiles are unavailable. Course details remain available.' : `${metadata.name || category.toUpperCase()} loaded. ${checkpoints.length} marked checkpoints.`;
     } catch {
-      if (current === requestNumber) status.textContent = 'The interactive map is unavailable. Course details and downloads remain available.';
+      if (current === requestNumber) status.textContent = 'The interactive map is unavailable. Course details remain available.';
     }
   }
 

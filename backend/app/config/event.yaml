@@ -5,8 +5,8 @@ event:
   tagline_ta: "போதைக்கு எதிரான ஓட்டம்"
   edition: "Drug Awareness Marathon 2026"
   date: "2026-12-27"
-  start_time: "07:00"
-  starts_at: "2026-12-27T07:00:00+05:30"
+  start_time: "06:00"
+  starts_at: "2026-12-27T06:00:00+05:30"
   timezone: "Asia/Kolkata"
   venue: "Govt. Higher Secondary School, Kalpaganur, Attur Tk, Salem Dt 636109"
   venue_geo: { lat: 11.640968, lng: 78.542275 } # VERIFY: assumed school ground

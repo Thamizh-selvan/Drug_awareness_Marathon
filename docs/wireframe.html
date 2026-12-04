@@ -146,8 +146,6 @@
     .route-metrics { display: flex; flex-wrap: wrap; gap: 24px; margin: 0; }
     .route-metrics dt { font-size: 12px; color: #d4e0da; }
     .route-metrics dd { margin: 0; font-weight: bold; font-size: 20px; font-variant-numeric: tabular-nums; }
-    .route-downloads { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 16px 0; }
-    .route-downloads a { display: inline-flex; align-items: center; min-height: 44px; font-weight: bold; }
     .route-points { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; list-style: none; padding: 0; margin: 16px 0; }
     .route-points li { display: flex; align-items: baseline; gap: 10px; overflow-wrap: anywhere; }
     .route-point-key { flex: 0 0 28px; height: 28px; display: inline-grid; place-items: center; background: #102b23; border: 1px solid #a3b5ac; border-radius: 50%; font: bold 12px/1 monospace; }
@@ -320,10 +318,10 @@
         <h1 data-copy="name">{{ event.name_en }}</h1>
         <p class="tamil" lang="ta" data-copy="nameTamil">{{ event.name_ta }}</p>
         <p class="hero-copy"><strong data-copy="tagline">{{ event.tagline_en }}</strong> <span lang="ta" class="tamil" data-copy="taglineTamil">{{ event.tagline_ta }}</span></p>
-        <div class="hero-meta"><p><strong data-copy="date">{{ copy.date }}</strong><br>Start: 7:00 AM IST</p><p data-copy="venue">{{ event.venue }}</p></div>
+        <div class="hero-meta"><p><strong data-copy="date">{{ copy.date }}</strong><br>Start: {{ start_time_label }} IST</p><p data-copy="venue">{{ event.venue }}</p></div>
         <div class="hero-actions">
           <a class="flag" href="{{ '#test-checkout' if live_payments else '#registration' }}">Register</a>
-          <div><div class="clock" data-start="{{ event.starts_at }}" aria-label="Countdown to 27 December 2026, 7:00 AM IST"><div><strong>--</strong><small>DAYS</small></div><div><strong>--</strong><small>HOURS</small></div><div><strong>--</strong><small>MINS</small></div><div><strong>--</strong><small>SECS</small></div></div><p class="clock-note">27 December 2026 / 7:00 AM IST</p></div>
+          <div><div class="clock" data-start="{{ event.starts_at }}" aria-label="Countdown to 27 December 2026, {{ start_time_label }} IST"><div><strong>--</strong><small>DAYS</small></div><div><strong>--</strong><small>HOURS</small></div><div><strong>--</strong><small>MINS</small></div><div><strong>--</strong><small>SECS</small></div></div><p class="clock-note">27 December 2026 / {{ start_time_label }} IST</p></div>
         </div>
         <a class="organiser-badge" href="/about"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="64px" width="64" height="64" alt="{{ organiser.logo_alt_en }}"><span><small data-org="label">{{ organiser.label_en }}</small><strong data-org="name">{{ organiser.name_en }}</strong></span></a>
       </div><a class="mascot-hero" href="#pledge"><img src="mascot.svg" width="180" height="225" alt="Hope, a smiling relay baton waving with a sprout on its head"><span data-copy="mascotMessage"></span></a></section>
@@ -345,9 +343,8 @@
         <p id="route-map-status" class="route-status" role="status">Loading course map...</p>
         <div class="route-summary" aria-live="polite"><h3 id="route-title">3K course</h3><dl class="route-metrics"><div><dt>Distance</dt><dd id="route-distance">--</dd></div><div><dt>Elevation gain</dt><dd id="route-elevation">--</dd></div><div><dt>Direction</dt><dd id="route-direction">--</dd></div></dl></div>
         <figure id="route-profile" class="route-profile" aria-label="Course elevation profile"></figure>
-        <div class="route-downloads"><a id="route-gpx" href="/routes/3k.gpx" download>Download 3K GPX</a><a id="route-geojson" href="/routes/3k.geojson" download>Download 3K GeoJSON</a></div>
         <h3>Course checkpoints</h3><ul id="route-points" class="route-points"></ul>
-        <p class="muted demo-note">Distances, elevation and checkpoints are from the supplied route files. Follow the organiser's final race-day directions.</p>
+        <p class="muted demo-note">Follow the organiser's final race-day directions.</p>
       </div></section>
       <section class="registration" id="registration" {% if live_payments %}hidden{% endif %}><div class="inner">
         <div class="section-heading"><h2>Your name. Your bib.</h2><span class="marker">03 / 3K</span></div>
@@ -399,7 +396,7 @@
         <div class="section-heading"><h2>The pledge lap</h2><span class="marker">04 / 4K</span></div>
         <div class="mascot-story"><img src="mascot.svg" width="150" height="188" loading="lazy" alt="Hope, the drug-free community relay-baton mascot"><div><h3 data-copy="mascotName"></h3><p data-copy="mascotDescription"></p></div></div>
         <p class="eyebrow" data-copy="tagline"></p><blockquote data-copy="pledge"></blockquote>
-        <div class="pledge-summary"><strong>Pledge count: awaiting launch</strong><span class="muted">Open to everyone. No race entry required.</span></div>
+        <p class="muted">Open to everyone. No race entry required.</p>
       </div></section>
       <section id="prizes"><div class="inner">
         <div class="section-heading"><h2>Something to run for</h2><span class="marker">05 / 5K</span></div>
@@ -416,7 +413,7 @@
       </div></section>
       <section id="faq"><div class="inner">
         <div class="section-heading"><h2>Before the start</h2><span class="marker">06 / 6K</span></div>
-        <details><summary>When and where is the event?</summary><p data-copy="date"></p><p data-copy="venue"></p><p>Start: 7:00 AM IST. Reporting time will be announced.</p></details>
+        <details><summary>When and where is the event?</summary><p data-copy="date"></p><p data-copy="venue"></p><p>Start: {{ start_time_label }} IST. Reporting time will be announced.</p></details>
         <details><summary>How long are the courses?</summary>{% for category, route in data.routes.items() %}<p>{{ category|upper }}: {{ '%.1f'|format(route.distance_m / 1000) }} km loop. <a href="https://www.openstreetmap.org/?mlat={{ route.start_finish.lat }}&mlon={{ route.start_finish.lng }}#map=17/{{ route.start_finish.lat }}/{{ route.start_finish.lng }}">Start &amp; finish: School ground (map link)</a></p>{% endfor %}</details>
         <details><summary>What is the entry fee, and can children join?</summary><p>{% for category in data.categories %}{{ category.label }}: INR {{ category.fee_inr }}, {% if category.min_age == 0 %}all ages; competitive prizes for under-15s only{% else %}ages {{ category.min_age }}+{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}. Age is measured on race day. Under-18s need parent or guardian consent. No overall participant limit.{% if not live_payments %} Payments remain in test mode.{% endif %}</p></details>
         <details><summary>What is included with registration?</summary><p>Inclusions and bib collection arrangements are awaiting organiser confirmation.</p></details>
@@ -437,7 +434,7 @@
         {% if event.contact.address != 'TBD' %}<p>{{ event.contact.address }}</p>{% endif %}
         <p class="demo-note">Organiser / merchant: {{ organiser.legal_name }}{% if not live_payments %}. Legal entity verification pending.{% endif %}</p>
       </div></section>
-      <section id="association" class="{% if page == 'about' %}active-page{% endif %}"><div class="inner"><h1>About the association</h1><div class="association-intro"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="160px" loading="lazy" width="160" height="160" alt="{{ organiser.logo_alt_en }}"><div><h2 data-org="name">{{ organiser.name_en }}</h2><p class="tamil" lang="ta">{{ organiser.name_ta }}</p><p>{{ organiser.affiliate }}</p><a href="{{ organiser.instagram_url }}">{{ organiser.instagram_label }}</a></div></div><p class="status">Association profile pending: the organisers will provide their approved introduction here.</p></div></section>
+      <section id="association" class="{% if page == 'about' %}active-page{% endif %}"><div class="inner"><h1>About the association</h1><div class="association-intro"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="160px" loading="lazy" width="160" height="160" alt="{{ organiser.logo_alt_en }}"><div><h2 data-org="name">{{ organiser.name_en }}</h2><p class="tamil" lang="ta">{{ organiser.name_ta }}</p><p>{{ organiser.affiliate }}</p><a href="{{ organiser.instagram_url }}">{{ organiser.instagram_label }}</a></div></div></div></section>
       <section id="legal" class="{% if page in ['terms', 'privacy', 'refund', 'pricing'] %}active-page{% endif %}"><div class="inner">
         <h1>{{ heading }}</h1><p>Organiser / merchant: <strong>{{ organiser.legal_name }}</strong></p>
         <p class="status">{{ 'Registration is confirmed only after payment verification. Event rules and the no-refund policy apply.' if live_payments else 'Online registration and live payments are not open. Checkout remains in test mode.' }}</p>
@@ -460,11 +457,7 @@
       <div class="compact-contacts">{% for contact in contacts %}<a href="tel:{{ contact.phone }}">{{ contact.name_en }} · {{ contact.display_phone }}</a>{% endfor %}</div>
       <p><a href="{{ organiser.instagram_url }}">{{ organiser.instagram_label }} · Instagram</a></p>
       <div class="footer-links"><a href="/about">About</a><a href="/contact">Contact</a><a href="/pricing">Pricing</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund">Cancellation / Refund</a></div>
-      <div class="legal-list" hidden>
-        <details id="about"><summary>About / draft outline</summary><p>Organiser identity, community purpose and event background will be reviewed before publication.</p></details>
-      </div>
       <p>© {{ event.date[:4] }} {{ organiser.name_en }}</p>
-      <p class="muted" style="margin-top:24px"><a href="design.md">Design specification</a> / <a href="research.md">Research notes</a></p>
     </div></footer>
   </div>
   <dialog id="demo-checkout" class="checkout" aria-labelledby="checkout-title" aria-describedby="checkout-disclaimer">
@@ -475,7 +468,7 @@
     <p id="checkout-status" role="status"></p>
     <div class="outcomes" id="checkout-outcomes"><button class="demo-button" type="button" data-outcome="success">Simulate success</button><button class="demo-button secondary" type="button" data-outcome="failed">Simulate failure</button><button class="demo-button secondary" type="button" data-outcome="cancelled">Cancel demo payment</button></div>
   </dialog>
-  <noscript><p>This preview needs JavaScript to display its event-copy fixture. Read the accompanying design specification for the complete layout.</p></noscript>
+  <noscript><p>JavaScript is required for online registration and the interactive course map.</p></noscript>
   <script src="i18n/en.js"></script>
   <script src="i18n/ta.js"></script>
   <script src="site-content.js" defer></script>

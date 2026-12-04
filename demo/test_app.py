@@ -158,6 +158,15 @@ class CheckoutTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers["referrer-policy"], "strict-origin-when-cross-origin")
 
+    def test_internal_documents_are_not_public_assets(self):
+        for path in ("/design.md", "/research.md", "/event-rules.html", "/confirmation-email.html", "/admin.html", "/README.md", "/openapi.json"):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+        for path in ("/site-content.js", "/razorpay-checkout.js", "/route-map.js", "/i18n/ta.js", "/admin.js", "/mascot.svg"):
+            self.assertEqual(self.client.get(path).status_code, 200, path)
+        home = self.client.get("/").text
+        for internal in ("design.md", "research.md", "route-gpx", "route-geojson", "Association profile pending", "Pledge count: awaiting launch", "event-copy fixture", "About / draft outline"):
+            self.assertNotIn(internal, home)
+
     def test_render_rejects_wildcard_hostname(self):
         with patch.dict("os.environ", {"RENDER_EXTERNAL_HOSTNAME": "*.onrender.com"}):
             with self.assertRaises(ValueError):
@@ -187,9 +196,12 @@ class CheckoutTests(unittest.TestCase):
 
     def test_confirmed_rules_and_prizes_are_public(self):
         rules = self.client.get("/terms").text
-        for expected in ("all ages", "under 15", "aged 15 and above", "over 60", "participants with disabilities", "two separate eligibility groups", "T-shirt colours", "7:00 AM IST", "Sundaram Hospital", "non-refundable", "duplicate or erroneous", "No cash amount", "no overall participant limit", "physical original or a digital copy", "Aadhaar", "WhatsApp"):
+        for expected in ("all ages", "under 15", "aged 15 and above", "over 60", "participants with disabilities", "two separate eligibility groups", "T-shirt colours", "6:00 AM IST", "Sundaram Hospital", "non-refundable", "duplicate or erroneous", "No cash amount", "no overall participant limit", "physical original or a digital copy", "Aadhaar", "WhatsApp"):
             self.assertIn(expected, rules)
-        self.assertIn('data-start="2026-12-27T07:00:00+05:30"', rules)
+        self.assertIn('data-start="2026-12-27T06:00:00+05:30"', rules)
+        self.assertIn('"startDate": "2026-12-27T06:00:00+05:30"', rules)
+        self.assertEqual(self.client.get("/api/event").json()["event"]["start_time"], "06:00")
+        self.assertNotIn("7:00 AM", rules)
         self.assertIn('id="bib-number">AK 260000', rules)
         self.assertNotIn("Govt. Higher Secondary School Ground", rules)
         home = self.client.get("/").text
