@@ -43,6 +43,8 @@
     rows.replaceChildren();
     document.getElementById('detail-values').replaceChildren();
     document.getElementById('result-count').textContent = '';
+    document.getElementById('differently-abled-count').textContent = '';
+    document.getElementById('detail-whatsapp').replaceChildren();
     dialog.close(); filters.reset();
     cashDialog.close(); editDialog.close(); cashForm.reset(); editForm.reset();
     selectedItem = null; cashPlayers = []; cashKey = null; importSequence++;
@@ -93,6 +95,30 @@
   function displayBib(item) {
     return item.bib || (item.source === 'cash' && item.status === 'PAID_CASH' ? item.registration_number : null);
   }
+  function whatsappLink(item) {
+    if (item.source !== 'cash' || item.status !== 'PAID_CASH' || !item.registration_number || !/^\+?91[6-9][0-9]{9}$/.test(item.phone || '')) return null;
+    const event = document.body.dataset;
+    const start = new Date(event.eventStart);
+    const eventDate = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'long' }).format(start);
+    const eventTime = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }).format(start).toUpperCase();
+    const draft = [
+      `Hello ${item.name},`,
+      `Your registration for ${event.eventName} is confirmed.`,
+      `Payment received by cash: ${money(item.amount_paise, item.currency)}.`,
+      `BIB / T-shirt number: ${item.registration_number}`,
+      `Category: ${item.category.toUpperCase()}`,
+      `Date: ${eventDate}`,
+      `Start: ${eventTime} IST`,
+      `Venue: ${event.eventVenue}`,
+      'See you at the starting line!'
+    ].join('\n');
+    const url = new URL(`https://wa.me/${item.phone.replace(/^\+/, '')}`);
+    url.searchParams.set('text', draft);
+    const link = document.createElement('a');
+    link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    link.className = 'cash-whatsapp'; link.textContent = 'Send confirmation on WhatsApp';
+    return link;
+  }
   function render() {
     rows.replaceChildren();
     for (const [index, item] of items.entries()) {
@@ -101,6 +127,8 @@
       const name = document.createElement('strong'); name.textContent = item.name;
       const source = document.createElement('small'); source.textContent = [item.registration_number, item.source === 'cash' ? 'Paid by cash' : item.source === 'razorpay' ? (item.payment_mode === 'live' ? 'Razorpay live' : 'Razorpay test') : 'Simulator'].filter(Boolean).join(' / ');
       participant.append(name, source);
+      const whatsapp = whatsappLink(item);
+      if (whatsapp) participant.append(whatsapp);
       const contact = cell(row, item.phone || '-');
       const email = document.createElement('small'); email.textContent = item.email; contact.append(email);
       cell(row, item.category.toUpperCase()); cell(row, item.shirt_size); cell(row, money(item.amount_paise, item.currency));
@@ -129,11 +157,13 @@
       const result = await response.json();
       if (current !== sequence || !csrf) return;
       items = result.items; total = result.total;
+      document.getElementById('differently-abled-count').textContent = `Differently-abled opt-ins (paid, matching filters): ${result.differently_abled_paid_count ?? 0}`;
       if (page > 1 && !items.length) { page = 1; await load(); return; }
       render(); message('');
     } catch (error) {
       if (current === sequence && error.name !== 'AbortError') {
         items = []; rows.replaceChildren(); message(error.message, true);
+        document.getElementById('differently-abled-count').textContent = '';
       }
     } finally { if (current === sequence) workspace.removeAttribute('aria-busy'); }
   }
@@ -185,6 +215,7 @@
       ['Instagram self-confirmed', item.instagram_confirmed ? 'Yes' : 'Not recorded'], ['WhatsApp self-confirmed', item.whatsapp_confirmed ? 'Yes' : 'Not recorded'],
       ['Guardian consent', item.guardian_consent ? 'Yes' : 'Not recorded / not required'],
       ['Registration number', item.registration_number], ['School / group', item.group_name], ['Cash receipt', item.receipt_reference],
+      ['Differently abled (self-declared)', item.is_differently_abled === true ? 'Yes' : item.is_differently_abled === false ? 'Not selected' : 'Not recorded'],
       ['Area name', item.area_name], ['Post', item.post], ['Taluk', item.taluk], ['District', item.district], ['PIN code', item.pincode],
       ['Source', item.source], ['Category', item.category.toUpperCase()], ['T-shirt size', item.shirt_size],
       ['Amount', money(item.amount_paise, item.currency)], ['Payment status', item.status], ['Bib', displayBib(item)],
@@ -196,6 +227,8 @@
       const detail = document.createElement('dd'); detail.textContent = value || '-'; values.append(term, detail);
       if (label === 'T-shirt printing name') detail.classList.add('printing-name');
     }
+    const whatsapp = whatsappLink(item);
+    document.getElementById('detail-whatsapp').replaceChildren(...(whatsapp ? [whatsapp] : []));
     dialog.showModal();
   });
   document.getElementById('close-details').addEventListener('click', () => dialog.close());
@@ -204,6 +237,7 @@
   function participantFrom(form) {
     const participant = Object.fromEntries(participantFields.map(field => [field, field === 'tshirt_name' ? form.elements.namedItem(field).value : form.elements.namedItem(field).value.trim()]));
     for (const field of confirmations) participant[field] = form.elements.namedItem(field).checked;
+    if (form !== editForm || selectedItem?.is_differently_abled != null || form.elements.is_differently_abled.checked) participant.is_differently_abled = form.elements.is_differently_abled.checked;
     participant.email ||= null;
     if (/^[6-9][0-9]{9}$/.test(participant.phone)) participant.phone = '+91' + participant.phone;
     return participant;
@@ -265,7 +299,7 @@
         cell(row, player.name); cell(row, player.tshirt_name).classList.add('printing-name'); cell(row, `${player.date_of_birth} / ${player.prize_division}`);
         cell(row, `${player.category.toUpperCase()} / ${player.shirt_size}`); cell(row, [player.phone, player.email].filter(Boolean).join(' / '));
         cell(row, [player.area_name, player.post, player.taluk, player.district, player.pincode].join(', '));
-        cell(row, `Rules, no-refund policy, Instagram and WhatsApp accepted. Guardian: ${player.guardian_consent ? 'Yes' : 'Not required'}`); cashPreview.append(row);
+        cell(row, `Rules, no-refund policy, Instagram and WhatsApp accepted. Guardian: ${player.guardian_consent ? 'Yes' : 'Not required'}. Differently abled: ${player.is_differently_abled === true ? 'Yes' : player.is_differently_abled === false ? 'Not selected' : 'Not recorded'}`); cashPreview.append(row);
       }
       document.getElementById('cash-notice').textContent = '';
     } catch (error) { if (csrf === session && current === importSequence) document.getElementById('cash-notice').textContent = error.message; }
@@ -312,6 +346,7 @@
     for (const field of participantFields) editForm.elements.namedItem(field).value = selectedItem[field] || '';
     const currentRules = selectedItem.policy_version === document.body.dataset.policyVersion;
     for (const field of confirmations) editForm.elements.namedItem(field).checked = currentRules && selectedItem[field] === true;
+    editForm.elements.is_differently_abled.checked = selectedItem.is_differently_abled === true;
     updateParticipantRules(editForm);
     editForm.elements.category.disabled = true;
     editForm.elements.email.required = selectedItem.source !== 'cash';

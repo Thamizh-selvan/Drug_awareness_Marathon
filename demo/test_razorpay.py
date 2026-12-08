@@ -28,6 +28,12 @@ def test_participant_rules_preserve_printing_name_and_require_acknowledgements()
     payload = {"name": "Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, **PARTICIPANT_RULES, "category": "3k", "shirt_size": "36"}
     assert ParticipantDetails(**payload).tshirt_name == "  Runner  Name  "
     assert CashParticipant(**payload).tshirt_name == "  Runner  Name  "
+    assert ParticipantDetails(**payload).is_differently_abled is None
+    for value in (True, False, None):
+        assert ParticipantDetails(**{**payload, "is_differently_abled": value}).is_differently_abled is value
+    for value in ("true", "false", 1, 0):
+        with pytest.raises(ValidationError):
+            ParticipantDetails(**{**payload, "is_differently_abled": value})
     assert ParticipantDetails(**{**payload, "tshirt_name": "தமிழ்"}).tshirt_name == "தமிழ்"
     for field in ("rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed"):
         for value in (False, "true", 1, None):
@@ -67,8 +73,9 @@ def payment_site(tmp_path, request):
             yield client, gateway, secret, key_secret, database
 
 
-def register(client):
+def register(client, **details):
     payload = {"name": "Demo Test Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, **PARTICIPANT_RULES, "category": "3k", "shirt_size": "36", "request_key": str(uuid4()), "test_only": True}
+    payload.update(details)
     payload["test_only"] = client.get("/api/payments/config").json()["test_only"]
     response = client.post("/api/registrations", json=payload)
     assert response.status_code == 201, response.text
@@ -114,6 +121,29 @@ def test_live_registration_requires_capture_and_preserves_numbers(payment_site):
     pdf_page.close()
     document.close()
     assert "REGISTRATION CONFIRMED" in text and "TEST" not in text
+
+
+@pytest.mark.parametrize("payment_site", ["test", "live"], indirect=True)
+def test_differently_abled_online_response_is_private_and_preserved_on_legacy_corrections(payment_site):
+    client, gateway, _, _, database = payment_site
+    order, payload = register(client, is_differently_abled=True)
+    assert "is_differently_abled" not in json.dumps(order)
+    assert "is_differently_abled" not in json.dumps(gateway.order.create.call_args.args[0])
+    payload.pop("is_differently_abled")
+    assert client.post("/api/registrations", json=payload).json()["id"] == order["id"]
+    engine = create_engine(f"sqlite:///{database}")
+    for response, include_field in ((True, False), (False, True), (None, True)):
+        corrected = {**payload, "name": "Corrected online runner"}
+        if include_field:
+            corrected["is_differently_abled"] = response
+        result = client.patch(f"/api/registrations/{order['id']}", json=corrected)
+        assert result.status_code == 200
+        assert result.json()["checkout"]["order_id"] == order["checkout"]["order_id"]
+        with engine.connect() as connection:
+            assert connection.scalar(select(entries.c.is_differently_abled).where(entries.c.id == order["id"])) is response
+    assert gateway.order.create.call_count == 1
+    assert "is_differently_abled" not in client.get(f"/api/registrations/{order['id']}").text
+    engine.dispose()
 
 
 @pytest.mark.parametrize("payment_site", ["live"], indirect=True)

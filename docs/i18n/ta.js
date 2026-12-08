@@ -4,6 +4,8 @@ window.tamilEventCopy = Object.freeze({
 });
 
 window.tamilMessages = {
+  'I am differently abled and consent to sharing this for special-prize planning (optional).': 'நான் மாற்றுத்திறனாளி. சிறப்புப் பரிசுகளைத் திட்டமிட இந்தத் தகவலைப் பகிர ஒப்புக்கொள்கிறேன் (விருப்பத் தேர்வு).',
+  'We store an optional differently-abled self-declaration for special-prize planning. Authorised organisers can view and export it. No medical details are requested. Contact the organisers to correct or remove this response.': 'சிறப்புப் பரிசுகளைத் திட்டமிட, விருப்பத்துடன் தெரிவிக்கப்படும் மாற்றுத்திறனாளி சுய அறிவிப்பைச் சேமிக்கிறோம். அங்கீகரிக்கப்பட்ட ஏற்பாட்டாளர்கள் இதைப் பார்க்கவும் ஏற்றுமதி செய்யவும் முடியும். மருத்துவ விவரங்கள் கேட்கப்படுவதில்லை. இந்தப் பதிலைத் திருத்த அல்லது நீக்க ஏற்பாட்டாளர்களைத் தொடர்புகொள்ளவும்.',
   'Rules & Regulations': 'விதிமுறைகள் மற்றும் நெறிமுறைகள்',
   'Eligibility and registration': 'தகுதி மற்றும் பதிவு',
   'T-shirt customization': 'டி-சர்ட் தனிப்பயனாக்கம்',

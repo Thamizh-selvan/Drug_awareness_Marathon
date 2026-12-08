@@ -758,7 +758,11 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
     await expect(lane).toContainText('Slots: No overall limit');
     await expect(lane).toContainText(age === 0 ? 'All ages welcome / Competitive prizes: U-15 only' : `Minimum age: ${age}+ on race day`);
   }
-  await expect(page.locator('#test-registration input[type="checkbox"]')).toHaveCount(1);
+  await expect(page.locator('#test-registration input[type="checkbox"][required]')).toHaveCount(1);
+  const selfDeclaration = page.locator('[name="test-is_differently_abled"]');
+  await expect(selfDeclaration).not.toBeChecked();
+  await expect(selfDeclaration).not.toHaveAttribute('required');
+  await selfDeclaration.check();
   await expect(page.locator('#registration-rules')).toContainText('Payment and no-refund policy');
   await expect(page.locator('#registration-rules')).toContainText('Sundaram Hospital');
   await page.locator('[name="test-email"]').fill('runner@example.com');
@@ -800,6 +804,7 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   expect(Object.keys(submitted).some(field => field.includes('aadhaar'))).toBe(false);
   await expect(page.locator('#test-registration-number')).toHaveText('Registration number: AK 260001');
   expect(submitted).not.toHaveProperty('amount_paise');
+  expect(submitted.is_differently_abled).toBe(true);
   await expect(page.locator('#test-payment-status')).toContainText('PENDING');
   await expect(page.locator('#test-confirmation')).toBeHidden();
   confirmed = true;
@@ -811,6 +816,7 @@ test('test checkout waits for server confirmation, not the SDK callback', async 
   await page.locator('#test-new').click();
   await expect(page.locator('#test-amount')).toContainText('250.00');
   await expect(page.locator('[name="test-phone"]')).toHaveValue('');
+  await expect(selfDeclaration).not.toBeChecked();
 });
 
 test('Razorpay sandbox checkout smoke', async ({ page }) => {

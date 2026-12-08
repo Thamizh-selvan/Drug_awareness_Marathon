@@ -96,6 +96,8 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
                 if "phone" not in {column["name"] for column in inspect(connection).get_columns(table_name)}:
                     connection.exec_driver_sql(f"ALTER TABLE {table_name} ADD COLUMN phone VARCHAR NOT NULL DEFAULT ''")
             existing_columns = {column["name"] for column in inspect(connection).get_columns("test_registrations")}
+            if "is_differently_abled" not in existing_columns:
+                connection.exec_driver_sql("ALTER TABLE test_registrations ADD COLUMN is_differently_abled BOOLEAN")
             for column_name in ("area_name", "post", "taluk", "district", "pincode", "group_name", "receipt_reference", "tshirt_name", "date_of_birth", "prize_division", "policy_version", "policy_accepted_at"):
                 if column_name not in existing_columns:
                     connection.exec_driver_sql(f"ALTER TABLE test_registrations ADD COLUMN {column_name} VARCHAR NOT NULL DEFAULT ''")

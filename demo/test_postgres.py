@@ -18,7 +18,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from demo.admin import PASSWORD_HASHER
 from demo.app import create_app
 from demo.database import database_engine, padded_number
-from demo.razorpay_payments import numbers
+from demo.razorpay_payments import entries, numbers
 from demo.test_admin import cash_payload
 from demo.test_razorpay import deliver, payment_event, register
 
@@ -60,13 +60,14 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     client, gateway, secret, _ = postgres_site
     assert client.get("/api/health").json()["database"] == "postgresql"
     payload = cash_payload(50)
+    payload["participants"][0]["is_differently_abled"] = True
     cash = client.post("/api/admin/cash-registrations", json=payload)
     assert cash.status_code == 201, cash.text
     assert cash.json()["participants"][0]["registration_number"] == "AK 260001"
     assert client.post("/api/admin/cash-registrations", json=payload).json() == cash.json()
     order, online_payload = register(client)
     assert order["registration_number"] is None
-    corrected_online = {**online_payload, "phone": "+919000090001", "tshirt_name": "  Corrected Runner  "}
+    corrected_online = {**online_payload, "phone": "+919000090001", "tshirt_name": "  Corrected Runner  ", "is_differently_abled": True}
     correction = client.patch(f"/api/registrations/{order['id']}", json=corrected_online)
     assert correction.status_code == 200
     assert correction.json()["registration_number"] == order["registration_number"]
@@ -81,6 +82,9 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     assert client.get(f"/api/registrations/{order['id']}/bib.pdf").content.startswith(b"%PDF")
     listed = client.get("/api/admin/registrations", params={"query": "AK 260053"}).json()
     assert listed["total"] == 1 and listed["items"][0]["bib"] == "TEST-000001"
+    assert listed["items"][0]["is_differently_abled"] is True
+    assert listed["differently_abled_paid_count"] == 0
+    assert client.get("/api/admin/registrations?page_size=1").json()["differently_abled_paid_count"] == 1
     corrected = {**payload["participants"][0], "name": "Corrected Postgres Runner", "revision": 1}
     identifier = cash.json()["participants"][0]["id"]
     assert client.patch(f"/api/admin/registrations/{identifier}", json=corrected).status_code == 200
@@ -92,6 +96,19 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     workbook.close()
     assert client.post("/api/admin/logout").status_code == 204
     assert client.get("/api/admin/registrations").status_code == 401
+
+
+def test_postgres_optional_declaration_migration_preserves_old_records(postgres_site):
+    client, _, _, engine = postgres_site
+    saved = client.post("/api/admin/cash-registrations", json=cash_payload()).json()["participants"][0]
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE test_registrations DROP COLUMN is_differently_abled")
+    for _ in range(2):
+        with TestClient(create_app(database_url=engine.url)) as restarted:
+            assert restarted.get("/api/health").status_code == 200
+            with engine.connect() as connection:
+                assert connection.scalar(select(entries.c.is_differently_abled).where(entries.c.id == saved["id"])) is None
+                assert connection.scalar(select(numbers.c.code).where(numbers.c.registration_id == saved["id"])) == saved["registration_number"]
 
 
 def test_postgres_correction_and_capture_keep_one_registration(postgres_site):

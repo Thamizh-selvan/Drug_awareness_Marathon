@@ -1,4 +1,6 @@
 from io import BytesIO
+import hashlib
+import json
 from secrets import token_urlsafe
 import time
 from unittest.mock import patch
@@ -9,7 +11,7 @@ import pytest
 from openpyxl import load_workbook
 from sqlalchemy import create_engine, insert, select, update
 
-from demo.admin import PASSWORD_HASHER, attempts, audit, sessions
+from demo.admin import CashBatch, PASSWORD_HASHER, attempts, audit, cash_batches, sessions
 from demo.app import create_app
 from demo.razorpay_payments import entries, numbers, refunds
 from demo.test_razorpay import PARTICIPANT_RULES
@@ -207,7 +209,7 @@ def cash_payload(count=1):
 
 
 def test_cash_batch_is_protected_atomic_and_idempotent(admin_site):
-    client, password, _ = admin_site
+    client, password, database = admin_site
     payload = cash_payload(50)
     endpoint = "/api/admin/cash-registrations"
     assert client.post(endpoint, json=payload).status_code == 401
@@ -226,6 +228,14 @@ def test_cash_batch_is_protected_atomic_and_idempotent(admin_site):
     assert batch["total_paise"] == 1375000
     assert [row["registration_number"] for row in batch["participants"]] == [f"AK 26{index:04d}" for index in range(1, 53) if index not in {9, 23}]
     assert client.post(endpoint, json=payload).json() == batch
+    legacy = CashBatch.model_validate(payload).model_dump(mode="json")
+    for participant in legacy["participants"]:
+        participant.pop("is_differently_abled")
+    legacy_digest = hashlib.sha256(json.dumps(legacy, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        assert connection.scalar(select(cash_batches.c.request_digest)) == legacy_digest
+    engine.dispose()
     assert client.post(endpoint, json={**payload, "group_name": "Other school"}).status_code == 409
     assert client.post(endpoint, json={**payload, "request_key": str(uuid4())}).status_code == 409
     assert client.post(endpoint, json={**cash_payload(), "cash_received": False}).status_code == 422
@@ -240,6 +250,60 @@ def test_cash_batch_is_protected_atomic_and_idempotent(admin_site):
     assert rows[1][rows[0].index("T-shirt printing name")] == PARTICIPANT_RULES["tshirt_name"]
     assert rows[1][rows[0].index("Rules version")] == "2026-12-02-r2"
     workbook.close()
+
+
+def test_differently_abled_cash_is_saved_counted_and_exported(admin_site):
+    client, password, _ = admin_site
+    client.headers["X-Admin-CSRF"] = client.post("/api/admin/login", json={"password": password}).json()["csrf"]
+    payload = cash_payload(3)
+    payload["participants"][0]["is_differently_abled"] = True
+    payload["participants"][1]["is_differently_abled"] = False
+    response = client.post("/api/admin/cash-registrations", json=payload)
+    assert response.status_code == 201, response.text
+    listing = client.get("/api/admin/registrations").json()
+    assert listing["differently_abled_paid_count"] == 1
+    by_name = {row["name"]: row for row in listing["items"]}
+    assert by_name["School Runner 1"]["is_differently_abled"] is True
+    assert by_name["School Runner 2"]["is_differently_abled"] is False
+    assert by_name["School Runner 3"]["is_differently_abled"] is None
+    assert client.get("/api/admin/registrations?differently_abled=yes").json()["total"] == 1
+    assert client.get("/api/admin/registrations?differently_abled=not_selected").json()["total"] == 1
+    assert client.get("/api/admin/registrations?differently_abled=not_recorded").json()["total"] == 1
+    assert client.get("/api/admin/registrations?category=7k").json()["differently_abled_paid_count"] == 0
+    workbook = load_workbook(BytesIO(client.post("/api/admin/export").content))
+    rows = list(workbook.active.values)
+    column = rows[0].index("Differently abled (self-declared)")
+    assert {row[column] for row in rows[1:]} == {"Yes", "Not selected", "Not recorded"}
+    workbook.close()
+    identifier = response.json()["participants"][0]["id"]
+    correction = {**payload["participants"][0], "name": "Corrected opt-in", "revision": 1}
+    correction.pop("is_differently_abled")
+    assert client.patch(f"/api/admin/registrations/{identifier}", json=correction).status_code == 200
+    assert client.get("/api/admin/registrations").json()["differently_abled_paid_count"] == 1
+    correction.update(revision=2, is_differently_abled=False)
+    assert client.patch(f"/api/admin/registrations/{identifier}", json=correction).status_code == 200
+    assert client.get("/api/admin/registrations").json()["differently_abled_paid_count"] == 0
+
+
+def test_differently_abled_count_excludes_test_unpaid_and_refunded_entries(admin_site):
+    client, password, database = admin_site
+    client.headers["X-Admin-CSRF"] = client.post("/api/admin/login", json={"password": password}).json()["csrf"]
+    payload = cash_payload(7)
+    for participant in payload["participants"]:
+        participant["is_differently_abled"] = True
+    saved = client.post("/api/admin/cash-registrations", json=payload).json()["participants"]
+    cases = [("live", "CONFIRMED"), ("test", "CONFIRMED"), ("live", "PENDING"), ("live", "FAILED"), ("live", "REFUNDED"), ("live", "PARTIALLY_REFUNDED")]
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        for participant, (mode, status) in zip(saved[1:], cases):
+            connection.execute(update(entries).where(entries.c.id == participant["id"]).values(payment_method="razorpay", payment_mode=mode, status=status))
+    engine.dispose()
+    listing = client.get("/api/admin/registrations?page_size=1&page=2").json()
+    assert len(listing["items"]) == 1 and listing["total"] == 7
+    assert listing["differently_abled_paid_count"] == 2
+    assert client.get("/api/admin/registrations?source=cash").json()["differently_abled_paid_count"] == 1
+    assert client.get("/api/admin/registrations?source=razorpay").json()["differently_abled_paid_count"] == 1
+    assert client.get("/api/admin/registrations?status=REFUNDED").json()["differently_abled_paid_count"] == 0
 
 
 def test_admin_edits_preserve_numbers_and_payments(admin_site):
@@ -261,6 +325,7 @@ def test_admin_edits_preserve_numbers_and_payments(admin_site):
     assert row["race_day_age"] == 26 and row["competitive_prize_eligible"] is False
     assert row["status"] == "PAID_CASH" and row["amount_paise"] == 25000 and row["order_id"] is None
     assert row["policy_accepted_at"] == accepted_at
+    assert row["is_differently_abled"] is None
     engine = create_engine(f"sqlite:///{database}")
     with engine.connect() as connection:
         actions = connection.execute(select(audit)).mappings().all()
@@ -318,6 +383,15 @@ def test_cash_csv_preview_is_validated_and_does_not_save(admin_site):
     assert response.json()["participants"][0]["phone"] == "+919000090000"
     assert response.json()["participants"][0]["tshirt_name"] == "  Print Name  "
     assert response.json()["total_paise"] == 25000
+    assert response.json()["participants"][0]["is_differently_abled"] is None
+    for value, expected in (("true", True), ("false", False), ("", None)):
+        declared = client.post("/api/admin/cash-preview", content=body.rstrip("\r\n") + f",{value}\r\n")
+        assert declared.status_code == 200
+        assert declared.json()["participants"][0]["is_differently_abled"] is expected
+    assert client.post("/api/admin/cash-preview", content=body.rstrip("\r\n") + ",yes\r\n").status_code == 422
+    legacy = client.post("/api/admin/cash-preview", content=body.replace(",is_differently_abled", ""))
+    assert legacy.status_code == 200
+    assert legacy.json()["participants"][0]["is_differently_abled"] is None
     assert client.get("/api/admin/registrations").json()["total"] == 0
     assert client.post("/api/admin/cash-preview", content=body.replace("636109", "123")).status_code == 422
     assert client.post("/api/admin/cash-preview", content=header + "Incomplete Runner\r\n").status_code == 422
@@ -337,6 +411,7 @@ def test_legacy_records_gain_address_and_stable_numbers(admin_site):
         connection.exec_driver_sql("DROP INDEX participant_number_code_unique")
         connection.exec_driver_sql("DROP INDEX participant_number_normalized_unique")
         connection.exec_driver_sql("ALTER TABLE participant_numbers DROP COLUMN code")
+        connection.exec_driver_sql("ALTER TABLE test_registrations DROP COLUMN is_differently_abled")
         for field in ("area_name", "post", "taluk", "district", "pincode", "payment_method", "group_name", "receipt_reference", "cash_batch_id", "revision", "tshirt_name", "date_of_birth", "prize_division", "policy_version", "policy_accepted_at", "rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed", "guardian_consent"):
             connection.exec_driver_sql(f"ALTER TABLE test_registrations DROP COLUMN {field}")
     engine.dispose()
@@ -346,6 +421,7 @@ def test_legacy_records_gain_address_and_stable_numbers(admin_site):
             row = restarted.get("/api/admin/registrations?source=razorpay").json()["items"][0]
             assert row["id"] == identifier and row["registration_number"] == "AK260001"
             assert row["area_name"] == row["pincode"] == ""
+            assert row["is_differently_abled"] is None
             assert row["tshirt_name"] == row["policy_version"] == row["policy_accepted_at"] == ""
             assert row["rules_acknowledged"] is False and row["instagram_confirmed"] is False
             assert row["status"] == "PARTIALLY_REFUNDED" and row["amount_paise"] == 30000

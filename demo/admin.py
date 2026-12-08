@@ -197,7 +197,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             raise HTTPException(422, "Choose a valid category and T-shirt size.")
         validate_eligibility(participant, config)
 
-    csv_fields = ["name", "email", "phone", "category", "shirt_size", "area_name", "post", "taluk", "district", "pincode", "tshirt_name", "date_of_birth", "prize_division", *ACKNOWLEDGEMENTS]
+    csv_fields = ["name", "email", "phone", "category", "shirt_size", "area_name", "post", "taluk", "district", "pincode", "tshirt_name", "date_of_birth", "prize_division", *ACKNOWLEDGEMENTS, "is_differently_abled"]
 
     @application.get("/api/admin/cash-template.csv")
     def cash_template(session=Depends(require_admin)):
@@ -213,7 +213,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                 raise HTTPException(413, "CSV must be smaller than 256 KB.")
         try:
             reader = csv.DictReader(StringIO(raw.decode("utf-8-sig")), strict=True)
-            if not reader.fieldnames or len(reader.fieldnames) != len(csv_fields) or set(reader.fieldnames) != set(csv_fields):
+            if not reader.fieldnames or len(reader.fieldnames) != len(set(reader.fieldnames)) or set(reader.fieldnames) not in (set(csv_fields), set(csv_fields) - {"is_differently_abled"}):
                 raise HTTPException(422, "CSV headings must match the cash participant template.")
             participants = []
             for row_number, row in enumerate(reader, start=2):
@@ -228,6 +228,10 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                         if confirmation not in {"true", "false"}:
                             raise ValueError()
                         row[field] = confirmation == "true"
+                    declaration = (row.get("is_differently_abled") or "").strip().lower()
+                    if declaration not in {"", "true", "false"}:
+                        raise ValueError()
+                    row["is_differently_abled"] = {"": None, "true": True, "false": False}[declaration]
                     participant = CashParticipant.model_validate(row)
                     validate_participant(participant)
                 except (ValidationError, HTTPException, ValueError) as error:
@@ -245,11 +249,11 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         csrf_check(request, session)
         for participant in payload.participants:
             validate_participant(participant)
-        canonical = payload.model_dump_json()
+        canonical = payload.model_dump_json(exclude={"participants": {index: {"is_differently_abled"} for index, participant in enumerate(payload.participants) if participant.is_differently_abled is None}})
         digest = sha256(canonical.encode()).hexdigest()
         batch_id = str(payload.request_key)
         now = datetime.now(timezone.utc).isoformat()
-        fingerprints = [participant.model_dump_json() for participant in payload.participants]
+        fingerprints = [participant.model_dump_json(exclude={"is_differently_abled"} if participant.is_differently_abled is None else set()) for participant in payload.participants]
         if len(set(fingerprints)) != len(fingerprints):
             raise HTTPException(422, "The batch contains identical participant rows.")
         with engine.begin() as connection:
@@ -289,8 +293,9 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                 raise HTTPException(409, "Category and payment amounts cannot be changed here.")
             if current["payment_method"] != "cash" and not payload.email:
                 raise HTTPException(422, "Online registrations require an email address.")
-            details = payload.model_dump(mode="json", exclude={"revision"})
-            details["email"] = details["email"] or ""
+            details = payload.model_dump(mode="json", exclude={"revision"}, exclude_unset=True)
+            if "email" in details:
+                details["email"] = details["email"] or ""
             changed = [field for field, value in details.items() if current[field] != value]
             if current["policy_version"] != POLICY_VERSION or any(field in changed for field in ACKNOWLEDGEMENTS):
                 details.update(policy_version=POLICY_VERSION, policy_accepted_at=datetime.now(timezone.utc).isoformat())
@@ -315,6 +320,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             entries.c.area_name, entries.c.post, entries.c.taluk, entries.c.district, entries.c.pincode,
             entries.c.group_name, entries.c.receipt_reference, entries.c.cash_batch_id, entries.c.revision,
             entries.c.tshirt_name, entries.c.date_of_birth, entries.c.prize_division, entries.c.policy_version, entries.c.policy_accepted_at,
+            entries.c.is_differently_abled,
             *(entries.c[field] for field in ACKNOWLEDGEMENTS),
         ).outerjoin(jobs, jobs.c.registration_id == entries.c.id).outerjoin(refund_totals, (refund_totals.c.payment_id == entries.c.payment_id) & (refund_totals.c.payment_mode == entries.c.payment_mode)),
         select(
@@ -327,6 +333,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             literal("").label("area_name"), literal("").label("post"), literal("").label("taluk"), literal("").label("district"), literal("").label("pincode"),
             literal("").label("group_name"), literal("").label("receipt_reference"), literal(None).label("cash_batch_id"), literal(0).label("revision"),
             *(literal("").label(field) for field in ("tshirt_name", "date_of_birth", "prize_division", "policy_version", "policy_accepted_at")),
+            literal(None, type_=entries.c.is_differently_abled.type).label("is_differently_abled"),
             *(literal(False).label(field) for field in ACKNOWLEDGEMENTS),
         ).join(demo_payments, demo_payments.c.registration_id == demo_entries.c.id),
     ).subquery()
@@ -338,6 +345,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         category: Literal["all", "3k", "7k"] = "all",
         status: Literal["all", "PAID_CASH", "CREATING_ORDER", "PENDING", "CONFIRMED", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED", "SUCCESS", "CANCELLED"] = "all",
         shirt_size: str = Query("", max_length=8),
+        differently_abled: Literal["all", "yes", "not_selected", "not_recorded"] = "all",
     ):
         statement = select(records)
         if source != "all":
@@ -348,6 +356,8 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             statement = statement.where(records.c.status == status)
         if shirt_size:
             statement = statement.where(records.c.shirt_size == shirt_size)
+        if differently_abled != "all":
+            statement = statement.where(records.c.is_differently_abled.is_({"yes": True, "not_selected": False, "not_recorded": None}[differently_abled]))
         if query.strip():
             statement = statement.where(or_(*(records.c[field].contains(query.strip(), autoescape=True) for field in ("id", "name", "tshirt_name", "email", "phone", "order_id", "payment_id", "bib", "registration_number", "group_name", "receipt_reference", "area_name", "post", "taluk", "district", "pincode"))))
         return statement
@@ -364,8 +374,14 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
     def registrations_list(request: Request, session=Depends(require_admin), statement=Depends(filtered_records), page: int = Query(1, ge=1, le=10000), page_size: int = Query(25, ge=1, le=100)):
         with engine.connect() as connection:
             total = connection.scalar(select(func.count()).select_from(statement.subquery()))
+            matching = statement.subquery()
+            opted_in_paid = connection.scalar(select(func.count()).select_from(matching).where(
+                matching.c.is_differently_abled.is_(True),
+                or_((matching.c.source == "cash") & (matching.c.status == "PAID_CASH"),
+                    (matching.c.source == "razorpay") & (matching.c.payment_mode == "live") & (matching.c.status == "CONFIRMED")),
+            ))
             rows = connection.execute(statement.order_by(records.c.created_at.desc(), records.c.id, records.c.source).offset((page - 1) * page_size).limit(page_size)).mappings().all()
-        return {"items": [award_details(row) for row in rows], "total": total, "page": page, "page_size": page_size}
+        return {"items": [award_details(row) for row in rows], "total": total, "page": page, "page_size": page_size, "differently_abled_paid_count": opted_in_paid}
 
     @application.post("/api/admin/export")
     def excel_export(request: Request, session=Depends(require_admin), statement=Depends(filtered_records)):
@@ -386,6 +402,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             ("group_name", "School / group"), ("receipt_reference", "Cash receipt reference"),
             ("tshirt_name", "T-shirt printing name"), ("date_of_birth", "Date of birth"), ("prize_division", "Prize division"),
             ("race_day_age", "Age on race day"), ("competitive_prize_eligible", "Competitive prize age eligibility"),
+            ("is_differently_abled", "Differently abled (self-declared)"),
             ("policy_version", "Rules version"), ("policy_accepted_at", "Acknowledged at (UTC)"),
             ("rules_acknowledged", "Rules acknowledged"), ("no_refund_acknowledged", "No refund policy acknowledged"),
             ("instagram_confirmed", "Instagram follow self-confirmed"), ("whatsapp_confirmed", "Active WhatsApp self-confirmed"), ("guardian_consent", "Guardian consent"),
@@ -410,6 +427,8 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                     cell.number_format = "#,##0.00"
                 elif key == "pdf_ready":
                     cell = WriteOnlyCell(sheet, value=bool(value))
+                elif key == "is_differently_abled":
+                    cell = WriteOnlyCell(sheet, value="Yes" if value is True else "Not selected" if value is False else "Not recorded")
                 else:
                     cell = WriteOnlyCell(sheet, value=ILLEGAL_CHARACTERS_RE.sub("", str(value if value is not None else "")))
                     cell.data_type = "s"

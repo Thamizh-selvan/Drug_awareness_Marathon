@@ -73,6 +73,7 @@ test('admin records single and school cash entries and edits player details', as
   const requests = [];
   const player = { name: 'Cash Runner', email: null, phone: '+919000090000', category: '3k', shirt_size: '28', area_name: 'Kalpaganur', post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109', tshirt_name: '  Cash PRINT  ', date_of_birth: '2000-01-01', prize_division: 'boys', rules_acknowledged: true, no_refund_acknowledged: true, instagram_confirmed: true, whatsapp_confirmed: true, guardian_consent: false };
   const school = Array.from({ length: 50 }, (_, index) => ({ ...player, name: `School Player ${index + 1}` }));
+  player.is_differently_abled = true;
   await page.route('**/api/admin/**', route => {
     const request = route.request(); const path = new URL(request.url()).pathname;
     if (!signedIn) return route.fulfill({ status: 401, json: { detail: 'Administrator sign-in required.' } });
@@ -93,7 +94,7 @@ test('admin records single and school cash entries and edits player details', as
       Object.assign(records.find(record => path.endsWith(record.id)), payload, { revision: 2 });
       return route.fulfill({ json: { revision: 2 } });
     }
-    return route.fulfill({ json: { items: records.slice(0, 25), total: records.length } });
+    return route.fulfill({ json: { items: records.slice(0, 25), total: records.length, differently_abled_paid_count: records.filter(record => record.is_differently_abled === true).length } });
   });
   await page.goto('/admin');
   await page.locator('#new-cash').click();
@@ -122,16 +123,21 @@ test('admin records single and school cash entries and edits player details', as
   expect(requests[0]).toMatchObject({ cash_received: true, participants: [player] });
   await page.locator('#close-cash').click();
   await expect(page.locator('#registration-rows')).toContainText('PAID BY CASH');
+  await expect(page.locator('#differently-abled-count')).toContainText(': 1');
   await expect(page.locator('#registration-rows tr').first().locator('td').nth(6)).toHaveText('AK 260001');
   await page.getByRole('button', { name: 'Details for Cash Runner', exact: true }).click();
   await expect(page.locator('#detail-values dt').filter({ hasText: /^Bib$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText('AK 260001');
   expect(await page.locator('#detail-values .printing-name').textContent()).toBe(player.tshirt_name);
   await page.locator('#edit-participant').click();
   await expect(page.locator('#edit-form [name="category"]')).toBeDisabled();
+  await expect(page.locator('#edit-form [name="is_differently_abled"]')).toBeChecked();
+  await page.locator('#edit-form [name="is_differently_abled"]').uncheck();
   await page.locator('#edit-form [name="name"]').fill('Corrected Cash Runner');
   await expect(page.locator('#edit-form [name="tshirt_name"]')).toHaveValue(player.tshirt_name);
   await page.locator('#edit-form button[type="submit"]').click();
   await expect(page.locator('#registration-rows')).toContainText('Corrected Cash Runner');
+  await expect(page.locator('#differently-abled-count')).toContainText(': 0');
+  expect(records[0].is_differently_abled).toBe(false);
   await expect(page.locator('#registration-rows')).toContainText('AK 260001');
   await page.reload();
   await expect(page.locator('#registration-rows tr').first().locator('td').nth(6)).toHaveText('AK 260001');
@@ -182,5 +188,59 @@ test('admin BIB fallback is limited to paid cash and preserves existing bibs', a
     await page.getByRole('button', { name: `Details for Fixture ${index}`, exact: true }).click();
     await expect(page.locator('#detail-values dt').filter({ hasText: /^Bib$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText(entry.expected);
     await page.locator('#close-details').click();
+  }
+});
+
+test('admin paid cash WhatsApp drafts exclude private responses and opt-in filters show paid counts', async ({ page }) => {
+  const base = { source: 'cash', status: 'PAID_CASH', phone: '+919000090000', category: '3k', shirt_size: '36', amount_paise: 25000, currency: 'INR', email: 'private@example.com', date_of_birth: '2000-01-01', area_name: 'PRIVATE AREA', created_at: '2026-12-08T00:00:00Z', refunded_paise: 0 };
+  const items = [
+    { ...base, id: 'cash-opt-in', name: 'Fictional & Runner', registration_number: 'AK 260010', is_differently_abled: true },
+    { ...base, id: 'legacy-cash', name: 'Legacy Runner', registration_number: 'AK 260011', is_differently_abled: null },
+    { ...base, id: 'online', name: 'Online Runner', registration_number: 'AK 260012', source: 'razorpay', payment_mode: 'live', status: 'CONFIRMED', is_differently_abled: true },
+    { ...base, id: 'pending', name: 'Pending Runner', registration_number: 'AK 260013', status: 'PENDING' },
+    { ...base, id: 'invalid-phone', name: 'Invalid Phone', registration_number: 'AK 260014', phone: 'javascript:alert(1)' },
+    { ...base, id: 'missing-number', name: 'Missing Number', registration_number: null }
+  ];
+  let selectedFilter;
+  await page.route('**/api/admin/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/session')) return route.fulfill({ json: { csrf: 'whatsapp-fixture-only', idle_seconds: 900 } });
+    selectedFilter = url.searchParams.get('differently_abled');
+    const filtered = selectedFilter === 'yes' ? items.filter(item => item.is_differently_abled === true) : items;
+    return route.fulfill({ json: { items: filtered, total: filtered.length, differently_abled_paid_count: 2 } });
+  });
+  await page.context().route('https://wa.me/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Intercepted WhatsApp draft</title>' }));
+  await page.goto('/admin');
+  await expect(page.locator('#registration-rows tr')).toHaveCount(6);
+  await expect(page.locator('#registration-rows .cash-whatsapp')).toHaveCount(2);
+  await expect(page.locator('#differently-abled-count')).toHaveText('Differently-abled opt-ins (paid, matching filters): 2');
+  const link = page.locator('#registration-rows .cash-whatsapp').first();
+  const destination = new URL(await link.getAttribute('href'));
+  expect(destination.origin + destination.pathname).toBe('https://wa.me/919000090000');
+  const draft = destination.searchParams.get('text');
+  for (const text of ['Fictional & Runner', 'AK 260010', '3K', '250.00', '27 December 2026', '6:00 AM IST', 'Govt. Higher Secondary School']) expect(draft).toContain(text);
+  expect(draft).not.toMatch(/differently|disabled|private@example|PRIVATE AREA|2000-01-01|csrf/i);
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  const opening = page.waitForEvent('popup');
+  await link.click();
+  const popup = await opening;
+  await popup.waitForLoadState('domcontentloaded');
+  expect(popup.url()).toBe(destination.href);
+  await popup.close();
+  for (const item of [items[0], items[1], items[2]]) {
+    await page.getByRole('button', { name: `Details for ${item.name}`, exact: true }).click();
+    await expect(page.locator('#detail-whatsapp a')).toHaveCount(item.source === 'cash' ? 1 : 0);
+    await expect(page.locator('#detail-values dt').filter({ hasText: /^Differently abled/ }).locator('xpath=following-sibling::dd[1]')).toHaveText(item.is_differently_abled === true ? 'Yes' : 'Not recorded');
+    await page.locator('#close-details').click();
+  }
+  await page.locator('#filters [name="differently_abled"]').selectOption('yes');
+  await expect(page.locator('#registration-rows tr')).toHaveCount(2);
+  expect(selectedFilter).toBe('yes');
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await mkdir('artifacts/admin', { recursive: true });
+    await page.screenshot({ path: `artifacts/admin/whatsapp-opt-in-${width}.png`, fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
 });

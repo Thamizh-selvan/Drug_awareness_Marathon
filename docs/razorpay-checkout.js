@@ -185,6 +185,7 @@
         phone: '+91' + form.elements.namedItem('test-phone').value.trim(),
         tshirt_name: form.elements.namedItem('test-tshirt_name').value,
         date_of_birth: form.elements.namedItem('test-date_of_birth').value,
+        is_differently_abled: form.elements.namedItem('test-is_differently_abled').checked,
         prize_division: form.elements.namedItem('test-prize_division').value,
         ...Object.fromEntries(confirmations.map(field => [field, form.elements.namedItem('test-consent').checked])),
         guardian_consent: requiresGuardian() && form.elements.namedItem('test-consent').checked,

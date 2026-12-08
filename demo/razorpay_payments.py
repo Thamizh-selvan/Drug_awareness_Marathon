@@ -52,6 +52,7 @@ entries = Table(
     Column("phone", String, nullable=False, server_default=""),
     Column("tshirt_name", String, nullable=False, server_default=""),
     Column("date_of_birth", String, nullable=False, server_default=""),
+    Column("is_differently_abled", Boolean, nullable=True),
     Column("prize_division", String, nullable=False, server_default=""),
     Column("policy_version", String, nullable=False, server_default=""),
     Column("policy_accepted_at", String, nullable=False, server_default=""),
@@ -85,6 +86,7 @@ class ParticipantDetails(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     tshirt_name: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=120)]
     date_of_birth: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    is_differently_abled: bool | None = Field(default=None, strict=True)
     prize_division: Literal["boys", "girls"]
     rules_acknowledged: bool = Field(strict=True)
     no_refund_acknowledged: bool = Field(strict=True)
@@ -216,14 +218,14 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
             if entry:
                 if entry["payment_mode"] != payment_mode:
                     raise HTTPException(409, "This request belongs to a different payment mode. Start a new registration.")
-                if any(entry[field] != value for field, value in payload.model_dump(mode="json", exclude={"request_key", "test_only"}).items()):
+                if any(entry[field] != value for field, value in payload.model_dump(mode="json", exclude={"request_key", "test_only"}, exclude_unset=True).items()):
                     raise HTTPException(409, {"code": "registration_details_changed", "message": "Request key already used with different details.", "registration_id": entry["id"]})
                 if not entry["order_id"]:
                     raise HTTPException(409, "Order creation needs reconciliation. Do not retry payment; contact the organiser.")
             else:
                 identifier = str(uuid4())
                 now = datetime.now(timezone.utc).isoformat()
-                details = payload.model_dump(mode="json", exclude={"request_key", "test_only"})
+                details = payload.model_dump(mode="json", exclude={"request_key", "test_only"}, exclude_unset=True)
                 connection.execute(insert(entries).values(**details, id=identifier, owner_hash=owner, request_key=str(payload.request_key), payment_mode=payment_mode, amount_paise=amount, currency="INR", status="CREATING_ORDER", created_at=now, policy_version=POLICY_VERSION, policy_accepted_at=now))
                 entry = connection.execute(select(entries).where(entries.c.id == identifier)).mappings().one()
             entry = dict(entry)
@@ -251,7 +253,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
     @limiter.shared_limit("60/minute", scope="demo-writes")
     def correct_registration(identifier: UUID, payload: Registration, request: Request):
         validate_submission(payload)
-        details = payload.model_dump(mode="json", exclude={"request_key", "test_only"})
+        details = payload.model_dump(mode="json", exclude={"request_key", "test_only"}, exclude_unset=True)
         with engine.begin() as connection:
             serialize_writes(connection)
             entry = owned(connection, identifier, request)
