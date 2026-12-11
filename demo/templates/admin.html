@@ -69,7 +69,14 @@
     </section>
   </main>
   <dialog id="registration-details" aria-labelledby="details-title"><div class="dialog-heading"><h2 id="details-title">Registration details</h2><button id="close-details" class="secondary" type="button">Close</button></div><dl id="detail-values"></dl><div id="detail-whatsapp"></div><button id="edit-participant" class="primary" type="button">Edit participant</button></dialog>
-  <dialog id="edit-dialog" aria-labelledby="edit-title"><div class="dialog-heading"><h2 id="edit-title">Edit participant</h2><button id="close-edit" class="secondary" type="button">Close</button></div><p id="edit-notice" role="status"></p><form id="edit-form"><fieldset class="participant-fields">{{ participant_fields('edit') }}</fieldset><button class="primary" type="submit">Save changes</button></form></dialog>
+  <dialog id="edit-dialog" aria-labelledby="edit-title"><div class="dialog-heading"><h2 id="edit-title">Edit participant</h2><button id="close-edit" class="secondary" type="button">Close</button></div><p id="edit-notice" role="status"></p><form id="edit-form"><fieldset class="participant-fields">{{ participant_fields('edit') }}</fieldset>
+    <fieldset id="upgrade-settlement" hidden disabled>
+      <legend>3K to 7K upgrade</legend>
+      <p id="upgrade-amount" aria-live="polite"></p>
+      <label>Upgrade cash receipt reference<input name="upgrade_receipt_reference" minlength="2" maxlength="120" required autocomplete="off"></label>
+      <label class="cash-consent"><input name="upgrade_cash_received" type="checkbox" required><span>The participant requested 7K and the full fee difference has been received in cash.</span></label>
+    </fieldset>
+    <button class="primary" type="submit">Save changes</button></form></dialog>
   <dialog id="cash-dialog" aria-labelledby="cash-title"><div class="dialog-heading"><h2 id="cash-title">Cash registration</h2><button id="close-cash" class="secondary" type="button">Close</button></div><p id="cash-notice" role="status"></p>
     <form id="cash-form">
       <fieldset id="cash-inputs">

@@ -306,6 +306,102 @@ def test_differently_abled_count_excludes_test_unpaid_and_refunded_entries(admin
     assert client.get("/api/admin/registrations?status=REFUNDED").json()["differently_abled_paid_count"] == 0
 
 
+def test_admin_upgrades_paid_3k_with_separate_cash_top_up(admin_site):
+    client, password, database = admin_site
+    client.headers["X-Admin-CSRF"] = client.post("/api/admin/login", json={"password": password}).json()["csrf"]
+    payload = cash_payload()
+    saved = client.post("/api/admin/cash-registrations", json=payload).json()["participants"][0]
+    changes = {**payload["participants"][0], "category": "7k", "revision": 1,
+               "upgrade_cash_received": True, "upgrade_receipt_reference": "UPGRADE-001"}
+    endpoint = f"/api/admin/registrations/{saved['id']}"
+    response = client.patch(endpoint, json=changes)
+    assert response.status_code == 200, response.text
+    assert response.json()["revision"] == 2
+    assert client.patch(endpoint, json=changes).status_code == 409
+    row = client.get("/api/admin/registrations").json()["items"][0]
+    assert row["category"] == "7k" and row["registration_number"] == saved["registration_number"]
+    assert row["amount_paise"] == 25000 and row["upgrade_cash_paise"] == 5000
+    assert row["total_paid_paise"] == 30000 and row["status"] == "PAID_CASH"
+    assert row["upgrade_receipt_reference"] == "UPGRADE-001" and row["upgraded_at"]
+    workbook = load_workbook(BytesIO(client.post("/api/admin/export?category=7k").content))
+    exported = list(workbook.active.values)
+    assert exported[1][exported[0].index("Amount (INR)")] == 250
+    assert exported[1][exported[0].index("Upgrade cash (INR)")] == 50
+    assert exported[1][exported[0].index("Total including upgrade (INR)")] == 300
+    workbook.close()
+    assert client.patch(endpoint, json={**changes, "category": "3k", "revision": 2}).status_code == 409
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        actions = connection.execute(select(audit).where(audit.c.record_id == saved["id"])).mappings().all()
+        assert actions[-1]["action"] == "category_upgraded_cash"
+    engine.dispose()
+
+
+@pytest.mark.parametrize(("method", "mode", "status"), [
+    ("cash", "test", "PENDING"), ("razorpay", "live", "PENDING"),
+    ("razorpay", "live", "FAILED"), ("razorpay", "live", "REFUNDED"),
+    ("razorpay", "live", "PARTIALLY_REFUNDED"), ("razorpay", "test", "CONFIRMED"),
+])
+def test_admin_upgrade_rejects_unpaid_refunded_and_test_entries(admin_site, method, mode, status):
+    client, password, database = admin_site
+    client.headers["X-Admin-CSRF"] = client.post("/api/admin/login", json={"password": password}).json()["csrf"]
+    payload = cash_payload()
+    saved = client.post("/api/admin/cash-registrations", json=payload).json()["participants"][0]
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        connection.execute(update(entries).where(entries.c.id == saved["id"]).values(payment_method=method, payment_mode=mode, status=status))
+    engine.dispose()
+    changes = {**payload["participants"][0], "email": "runner@example.com", "category": "7k", "revision": 1,
+               "upgrade_cash_received": True, "upgrade_receipt_reference": "UPGRADE-REJECT"}
+    assert client.patch(f"/api/admin/registrations/{saved['id']}", json=changes).status_code == 409
+    row = client.get("/api/admin/registrations").json()["items"][0]
+    assert row["category"] == "3k" and row["upgrade_cash_paise"] == 0 and row["revision"] == 1
+
+
+def test_admin_upgrade_requires_cash_age_and_unique_receipt(admin_site):
+    client, password, _ = admin_site
+    client.headers["X-Admin-CSRF"] = client.post("/api/admin/login", json={"password": password}).json()["csrf"]
+    payload = cash_payload()
+    saved = client.post("/api/admin/cash-registrations", json=payload).json()["participants"][0]
+    endpoint = f"/api/admin/registrations/{saved['id']}"
+    changes = {**payload["participants"][0], "category": "7k", "revision": 1,
+               "upgrade_cash_received": True, "upgrade_receipt_reference": "UPGRADE-UNIQUE"}
+    assert client.patch(endpoint, json={**changes, "upgrade_cash_received": False}).status_code == 409
+    assert client.patch(endpoint, json={**changes, "upgrade_receipt_reference": "  "}).status_code == 409
+    assert client.patch(endpoint, json={**changes, "upgrade_cash_received": "true"}).status_code == 422
+    assert client.patch(endpoint, json={**changes, "upgrade_cash_paise": 1}).status_code == 422
+    assert client.patch(endpoint, json={**changes, "amount_paise": 30000}).status_code == 422
+    assert client.patch(endpoint, json={**changes, "date_of_birth": "2011-12-28", "guardian_consent": True}).status_code == 422
+    changes.update(date_of_birth="2011-12-27", guardian_consent=True)
+    assert client.patch(endpoint, json=changes).status_code == 200
+    other_payload = cash_payload()
+    other = client.post("/api/admin/cash-registrations", json=other_payload).json()["participants"][0]
+    assert client.patch(f"/api/admin/registrations/{other['id']}", json=changes).status_code == 409
+    correction = {**changes, "revision": 2, "name": "Corrected upgraded runner"}
+    correction.pop("upgrade_cash_received")
+    correction.pop("upgrade_receipt_reference")
+    assert client.patch(endpoint, json=correction).status_code == 200
+    row = client.get("/api/admin/registrations?query=Corrected").json()["items"][0]
+    assert row["upgrade_cash_paise"] == 5000 and row["upgrade_receipt_reference"] == "UPGRADE-UNIQUE"
+
+
+def test_admin_concurrent_upgrade_records_cash_once(admin_site):
+    from concurrent.futures import ThreadPoolExecutor
+
+    client, password, _ = admin_site
+    client.headers["X-Admin-CSRF"] = client.post("/api/admin/login", json={"password": password}).json()["csrf"]
+    payload = cash_payload()
+    saved = client.post("/api/admin/cash-registrations", json=payload).json()["participants"][0]
+    changes = {**payload["participants"][0], "category": "7k", "revision": 1,
+               "upgrade_cash_received": True, "upgrade_receipt_reference": "UPGRADE-CONCURRENT"}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: client.patch(f"/api/admin/registrations/{saved['id']}", json=changes), range(2)))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    row = client.get("/api/admin/registrations").json()["items"][0]
+    assert row["total_paid_paise"] == 30000 and row["revision"] == 2
+    assert row["registration_number"] == saved["registration_number"]
+
+
 def test_admin_edits_preserve_numbers_and_payments(admin_site):
     client, password, database = admin_site
     session = client.post("/api/admin/login", json={"password": password}).json()
@@ -412,6 +508,8 @@ def test_legacy_records_gain_address_and_stable_numbers(admin_site):
         connection.exec_driver_sql("DROP INDEX participant_number_normalized_unique")
         connection.exec_driver_sql("ALTER TABLE participant_numbers DROP COLUMN code")
         connection.exec_driver_sql("ALTER TABLE test_registrations DROP COLUMN is_differently_abled")
+        for field in ("upgrade_cash_paise", "upgrade_receipt_reference", "upgraded_at"):
+            connection.exec_driver_sql(f"ALTER TABLE test_registrations DROP COLUMN {field}")
         for field in ("area_name", "post", "taluk", "district", "pincode", "payment_method", "group_name", "receipt_reference", "cash_batch_id", "revision", "tshirt_name", "date_of_birth", "prize_division", "policy_version", "policy_accepted_at", "rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed", "guardian_consent"):
             connection.exec_driver_sql(f"ALTER TABLE test_registrations DROP COLUMN {field}")
     engine.dispose()
@@ -422,6 +520,7 @@ def test_legacy_records_gain_address_and_stable_numbers(admin_site):
             assert row["id"] == identifier and row["registration_number"] == "AK260001"
             assert row["area_name"] == row["pincode"] == ""
             assert row["is_differently_abled"] is None
+            assert row["upgrade_cash_paise"] == 0 and row["upgrade_receipt_reference"] == row["upgraded_at"] == ""
             assert row["tshirt_name"] == row["policy_version"] == row["policy_accepted_at"] == ""
             assert row["rules_acknowledged"] is False and row["instagram_confirmed"] is False
             assert row["status"] == "PARTIALLY_REFUNDED" and row["amount_paise"] == 30000

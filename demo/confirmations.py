@@ -75,7 +75,10 @@ def confirmation_pdf(config, entry, origin):
     contacts.wrapOn(document, 499, 80)
     contacts.drawOn(document, 48, 95)
     document.setFont("Helvetica", 10)
-    document.drawString(48, 55, "No real payment collected. Organiser verification and live launch pending." if test_only else f"Payment received: INR {entry['amount_paise'] / 100:.2f}. Subject to event rules and eligibility verification.")
+    total_paid = entry["amount_paise"] + entry.get("upgrade_cash_paise", 0)
+    document.drawString(48, 55, "No real payment collected. Organiser verification and live launch pending." if test_only else f"Payment received: INR {total_paid / 100:.2f}. Subject to event rules and eligibility verification.")
+    if not test_only and entry.get("upgrade_cash_paise", 0):
+        document.drawString(48, 40, f"Original payment: INR {entry['amount_paise'] / 100:.2f}; cash upgrade: INR {entry['upgrade_cash_paise'] / 100:.2f}.")
     document.save()
     return output.getvalue()
 

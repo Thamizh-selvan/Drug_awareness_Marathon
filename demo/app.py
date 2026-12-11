@@ -104,7 +104,7 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
             for column_name in ACKNOWLEDGEMENTS:
                 if column_name not in existing_columns:
                     connection.exec_driver_sql(f"ALTER TABLE test_registrations ADD COLUMN {column_name} BOOLEAN NOT NULL DEFAULT FALSE")
-            for column_name, definition in (("payment_method", "VARCHAR NOT NULL DEFAULT 'razorpay'"), ("cash_batch_id", "VARCHAR"), ("revision", "INTEGER NOT NULL DEFAULT 1")):
+            for column_name, definition in (("payment_method", "VARCHAR NOT NULL DEFAULT 'razorpay'"), ("cash_batch_id", "VARCHAR"), ("revision", "INTEGER NOT NULL DEFAULT 1"), ("upgrade_cash_paise", "INTEGER NOT NULL DEFAULT 0"), ("upgrade_receipt_reference", "VARCHAR NOT NULL DEFAULT ''"), ("upgraded_at", "VARCHAR NOT NULL DEFAULT ''")):
                 if column_name not in existing_columns:
                     connection.exec_driver_sql(f"ALTER TABLE test_registrations ADD COLUMN {column_name} {definition}")
             for table_name in ("test_registrations", "razorpay_events", "test_refunds"):

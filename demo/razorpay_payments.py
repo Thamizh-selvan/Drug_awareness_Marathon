@@ -53,6 +53,9 @@ entries = Table(
     Column("tshirt_name", String, nullable=False, server_default=""),
     Column("date_of_birth", String, nullable=False, server_default=""),
     Column("is_differently_abled", Boolean, nullable=True),
+    Column("upgrade_cash_paise", Integer, nullable=False, server_default="0"),
+    Column("upgrade_receipt_reference", String, nullable=False, server_default=""),
+    Column("upgraded_at", String, nullable=False, server_default=""),
     Column("prize_division", String, nullable=False, server_default=""),
     Column("policy_version", String, nullable=False, server_default=""),
     Column("policy_accepted_at", String, nullable=False, server_default=""),
@@ -169,7 +172,8 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
         return {"id": entry["id"], "name": entry["name"], "category": entry["category"].upper(), "status": entry["status"], "test_only": test_only,
                 "registration_number": number,
             "bib": (f"TEST-{entry['bib_number']:06d}" if test_only else number) if entry["bib_number"] else None,
-                "amount_paise": entry["amount_paise"], "currency": entry["currency"]}
+                "amount_paise": entry["amount_paise"], "currency": entry["currency"],
+                "upgrade_cash_paise": entry["upgrade_cash_paise"], "total_paid_paise": entry["amount_paise"] + entry["upgrade_cash_paise"]}
 
     def owned(connection, identifier, request):
         entry = connection.execute(select(entries).where(entries.c.id == str(identifier), entries.c.owner_hash == owner_hash(request))).mappings().first()
@@ -191,7 +195,9 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
                 pdf = confirmation_pdf(config, {**entry, **public(entry)}, origin)
                 html = confirmation_email(config, {**entry, **public(entry)}, origin)
                 with engine.begin() as connection:
-                    connection.execute(update(jobs).where(jobs.c.registration_id == identifier, jobs.c.pdf.is_(None)).values(pdf=pdf, email_html=html))
+                    saved = connection.execute(update(jobs).where(jobs.c.registration_id == identifier, jobs.c.pdf.is_(None), jobs.c.registration_id.in_(select(entries.c.id).where(entries.c.id == identifier, entries.c.revision == entry["revision"], entries.c.status == "CONFIRMED"))).values(pdf=pdf, email_html=html)).rowcount
+                    if not saved:
+                        return
             with engine.begin() as connection:
                 claimed = connection.execute(update(jobs).where(jobs.c.registration_id == identifier, jobs.c.email_state == "pending").values(email_state="sending")).rowcount
                 job = connection.execute(select(jobs).where(jobs.c.registration_id == identifier)).mappings().one()

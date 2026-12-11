@@ -89,6 +89,13 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     identifier = cash.json()["participants"][0]["id"]
     assert client.patch(f"/api/admin/registrations/{identifier}", json=corrected).status_code == 200
     assert client.patch(f"/api/admin/registrations/{identifier}", json=corrected).status_code == 409
+    upgraded = {**corrected, "category": "7k", "revision": 2, "upgrade_cash_received": True, "upgrade_receipt_reference": "PG-UPGRADE-001"}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: client.patch(f"/api/admin/registrations/{identifier}", json=upgraded), range(2)))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    row = client.get("/api/admin/registrations?query=AK%20260001").json()["items"][0]
+    assert row["category"] == "7k" and row["amount_paise"] == 25000 and row["upgrade_cash_paise"] == 5000
+    assert row["total_paid_paise"] == 30000 and row["registration_number"] == "AK 260001"
     exported = client.post("/api/admin/export")
     assert exported.status_code == 200
     workbook = load_workbook(BytesIO(exported.content))
@@ -103,11 +110,15 @@ def test_postgres_optional_declaration_migration_preserves_old_records(postgres_
     saved = client.post("/api/admin/cash-registrations", json=cash_payload()).json()["participants"][0]
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE test_registrations DROP COLUMN is_differently_abled")
+        for field in ("upgrade_cash_paise", "upgrade_receipt_reference", "upgraded_at"):
+            connection.exec_driver_sql(f"ALTER TABLE test_registrations DROP COLUMN {field}")
     for _ in range(2):
         with TestClient(create_app(database_url=engine.url)) as restarted:
             assert restarted.get("/api/health").status_code == 200
             with engine.connect() as connection:
                 assert connection.scalar(select(entries.c.is_differently_abled).where(entries.c.id == saved["id"])) is None
+                row = connection.execute(select(entries).where(entries.c.id == saved["id"])).mappings().one()
+                assert row["upgrade_cash_paise"] == 0 and row["upgrade_receipt_reference"] == row["upgraded_at"] == ""
                 assert connection.scalar(select(numbers.c.code).where(numbers.c.registration_id == saved["id"])) == saved["registration_number"]
 
 

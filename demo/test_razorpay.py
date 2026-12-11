@@ -510,3 +510,68 @@ def test_phone_and_numeric_shirt_validation(payment_site):
     with engine.connect() as connection:
         assert connection.scalar(select(entries.c.phone).where(entries.c.id == order["id"])) == payload["phone"]
     engine.dispose()
+
+
+@pytest.mark.parametrize("payment_site", ["live"], indirect=True)
+@pytest.mark.parametrize("upgrade_during_pdf", [False, True])
+def test_admin_cash_upgrade_preserves_online_payment_and_regenerates_bib(payment_site, upgrade_during_pdf):
+    from demo.admin import PASSWORD_HASHER
+    from demo.confirmations import confirmation_pdf
+    from demo.razorpay_payments import jobs
+
+    client, gateway, secret, _, database = payment_site
+    order, payload = register(client)
+    password = token_hex(24)
+    with patch.dict("os.environ", {"ADMIN_PASSWORD_HASH": PASSWORD_HASHER.hash(password), "RENDER_EXTERNAL_HOSTNAME": ""}):
+        with TestClient(create_app(database), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as administrator:
+            endpoint = f"/api/admin/registrations/{order['id']}"
+            changes = {key: value for key, value in payload.items() if key not in {"request_key", "test_only"}}
+            changes.update(category="7k", revision=1, upgrade_cash_received=True, upgrade_receipt_reference="ONLINE-UPGRADE-001")
+            assert administrator.patch(endpoint, json=changes).status_code == 401
+            administrator.headers["X-Admin-CSRF"] = administrator.post("/api/admin/login", json={"password": password}).json()["csrf"]
+            assert administrator.patch(endpoint, json=changes).status_code == 409
+            assert deliver(client, secret, payment_event(order)).json()["outcome"] == "confirmed"
+            before = client.get(f"/api/registrations/{order['id']}").json()
+            assert administrator.patch(endpoint, json=changes, headers={"X-Admin-CSRF": "wrong"}).status_code == 403
+            engine = create_engine(f"sqlite:///{database}")
+            if upgrade_during_pdf:
+                def upgrade_while_rendering(config, entry, origin):
+                    assert entry["category"].lower() == "3k"
+                    rendered = confirmation_pdf(config, entry, origin)
+                    assert administrator.patch(endpoint, json=changes).status_code == 200
+                    return rendered
+                with engine.begin() as connection:
+                    connection.execute(jobs.update().where(jobs.c.registration_id == order["id"]).values(pdf=None))
+                with patch("demo.razorpay_payments.confirmation_pdf", side_effect=upgrade_while_rendering):
+                    assert client.get(f"/api/registrations/{order['id']}").json()["pdf_ready"] is False
+            else:
+                assert administrator.patch(endpoint, json=changes).status_code == 200
+            with engine.connect() as connection:
+                assert connection.scalar(select(jobs.c.pdf).where(jobs.c.registration_id == order["id"])) is None
+            status = client.get(f"/api/registrations/{order['id']}").json()
+            assert status["category"] == "7K" and status["bib"] == before["bib"]
+            assert status["amount_paise"] == 25000 and status["upgrade_cash_paise"] == 5000 and status["total_paid_paise"] == 30000
+            assert status["pdf_ready"] is False
+            assert client.get(f"/api/registrations/{order['id']}").json()["pdf_ready"] is True
+            document = pypdfium2.PdfDocument(client.get(f"/api/registrations/{order['id']}/bib.pdf").content)
+            pdf_page = document[0]
+            text_page = pdf_page.get_textpage()
+            text = text_page.get_text_range()
+            text_page.close()
+            pdf_page.close()
+            document.close()
+            assert "7K:" in text and "300.00" in text and "cash upgrade: INR 50.00" in text
+            assert deliver(client, secret, payment_event(order), "evt_after_cash_upgrade").json()["outcome"] == "confirmed"
+            with engine.connect() as connection:
+                stored = connection.execute(select(entries).where(entries.c.id == order["id"])).mappings().one()
+                assert stored["amount_paise"] == 25000 and stored["category"] == "7k" and stored["upgrade_cash_paise"] == 5000
+                assert stored["order_id"] == order["checkout"]["order_id"] and stored["payment_id"] == "pay_test_fixture"
+                html = connection.scalar(select(jobs.c.email_html).where(jobs.c.registration_id == order["id"]))
+                assert "300.00" in html and "Cash received for 3K to 7K upgrade: INR 50.00" in html
+            engine.dispose()
+            assert gateway.order.create.call_count == 1
+            refund = {"event": "refund.processed", "payload": {"refund": {"entity": {"id": "rfnd_upgrade_fixture", "payment_id": "pay_test_fixture", "amount": 25000, "status": "processed"}}}}
+            assert deliver(client, secret, refund).status_code == 200
+            refunded = client.get(f"/api/registrations/{order['id']}").json()
+            assert refunded["status"] == "REFUNDED" and refunded["upgrade_cash_paise"] == 5000
+            assert client.get(f"/api/registrations/{order['id']}/bib.pdf").status_code == 409

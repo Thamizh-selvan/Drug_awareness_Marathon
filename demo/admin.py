@@ -70,6 +70,8 @@ class CashBatch(BaseModel):
 
 class ParticipantEdit(CashParticipant):
     revision: int = Field(ge=1)
+    upgrade_cash_received: bool = Field(default=False, strict=True)
+    upgrade_receipt_reference: str = Field(default="", max_length=120)
 
 
 IDLE_SECONDS = 15 * 60
@@ -289,11 +291,24 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                 raise HTTPException(404, "Participant not found.")
             if current["revision"] != payload.revision:
                 raise HTTPException(409, "This participant was changed. Refresh before editing again.")
-            if payload.category != current["category"]:
-                raise HTTPException(409, "Category and payment amounts cannot be changed here.")
+            details = payload.model_dump(mode="json", exclude={"revision", "upgrade_cash_received", "upgrade_receipt_reference"}, exclude_unset=True)
+            upgrading = payload.category != current["category"]
+            if upgrading:
+                paid = (current["payment_method"] == "cash" and current["status"] == "PAID_CASH") or (current["payment_method"] == "razorpay" and current["payment_mode"] == "live" and current["status"] == "CONFIRMED")
+                if current["category"] != "3k" or payload.category != "7k" or not paid or current["upgrade_cash_paise"]:
+                    raise HTTPException(409, "Only paid 3K entries can be upgraded to 7K. Test, unpaid and refunded entries cannot be upgraded.")
+                difference = categories["7k"] - current["amount_paise"]
+                if difference <= 0 or not payload.upgrade_cash_received or len(payload.upgrade_receipt_reference) < 2:
+                    raise HTTPException(409, "Confirm the full upgrade fee difference was received in cash and provide its receipt reference.")
+                if connection.scalar(select(entries.c.id).where(entries.c.upgrade_receipt_reference == payload.upgrade_receipt_reference)):
+                    raise HTTPException(409, "This upgrade cash receipt has already been recorded.")
+                if not connection.scalar(select(numbers.c.code).where(numbers.c.registration_id == str(identifier))):
+                    raise HTTPException(409, "The paid entry needs its issued registration number before upgrading.")
+                details.update(upgrade_cash_paise=difference, upgrade_receipt_reference=payload.upgrade_receipt_reference, upgraded_at=datetime.now(timezone.utc).isoformat())
+            elif payload.upgrade_cash_received or payload.upgrade_receipt_reference:
+                raise HTTPException(409, "Upgrade cash can only be recorded with a 3K to 7K category change.")
             if current["payment_method"] != "cash" and not payload.email:
                 raise HTTPException(422, "Online registrations require an email address.")
-            details = payload.model_dump(mode="json", exclude={"revision"}, exclude_unset=True)
             if "email" in details:
                 details["email"] = details["email"] or ""
             changed = [field for field, value in details.items() if current[field] != value]
@@ -303,7 +318,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             if changed:
                 connection.execute(update(entries).where(entries.c.id == str(identifier)).values(**details, revision=current["revision"] + 1))
                 connection.execute(update(jobs).where(jobs.c.registration_id == str(identifier)).values(pdf=None, email_html=None))
-                connection.execute(insert(audit).values(action="participant_updated", record_id=str(identifier), credential=session["credential"], fields=json.dumps(changed), created_at=datetime.now(timezone.utc).isoformat()))
+                connection.execute(insert(audit).values(action="category_upgraded_cash" if upgrading else "participant_updated", record_id=str(identifier), credential=session["credential"], fields=json.dumps(changed), created_at=datetime.now(timezone.utc).isoformat()))
         return {"id": str(identifier), "revision": current["revision"] + bool(changed)}
 
     refund_totals = select(refunds.c.payment_id, refunds.c.payment_mode, func.sum(refunds.c.amount).label("refunded_paise")).group_by(refunds.c.payment_id, refunds.c.payment_mode).subquery()
@@ -321,6 +336,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             entries.c.group_name, entries.c.receipt_reference, entries.c.cash_batch_id, entries.c.revision,
             entries.c.tshirt_name, entries.c.date_of_birth, entries.c.prize_division, entries.c.policy_version, entries.c.policy_accepted_at,
             entries.c.is_differently_abled,
+            entries.c.upgrade_cash_paise, entries.c.upgrade_receipt_reference, entries.c.upgraded_at,
             *(entries.c[field] for field in ACKNOWLEDGEMENTS),
         ).outerjoin(jobs, jobs.c.registration_id == entries.c.id).outerjoin(refund_totals, (refund_totals.c.payment_id == entries.c.payment_id) & (refund_totals.c.payment_mode == entries.c.payment_mode)),
         select(
@@ -334,6 +350,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             literal("").label("group_name"), literal("").label("receipt_reference"), literal(None).label("cash_batch_id"), literal(0).label("revision"),
             *(literal("").label(field) for field in ("tshirt_name", "date_of_birth", "prize_division", "policy_version", "policy_accepted_at")),
             literal(None, type_=entries.c.is_differently_abled.type).label("is_differently_abled"),
+            literal(0).label("upgrade_cash_paise"), literal("").label("upgrade_receipt_reference"), literal("").label("upgraded_at"),
             *(literal(False).label(field) for field in ACKNOWLEDGEMENTS),
         ).join(demo_payments, demo_payments.c.registration_id == demo_entries.c.id),
     ).subquery()
@@ -363,7 +380,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         return statement
 
     def award_details(row):
-        result = {**row, "race_day_age": None, "competitive_prize_eligible": None}
+        result = {**row, "race_day_age": None, "competitive_prize_eligible": None, "total_paid_paise": row["amount_paise"] + row["upgrade_cash_paise"]}
         if row["date_of_birth"]:
             age = race_day_age(row["date_of_birth"], config)
             category = next(item for item in config["categories"] if item["id"] == row["category"])
@@ -406,6 +423,8 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             ("policy_version", "Rules version"), ("policy_accepted_at", "Acknowledged at (UTC)"),
             ("rules_acknowledged", "Rules acknowledged"), ("no_refund_acknowledged", "No refund policy acknowledged"),
             ("instagram_confirmed", "Instagram follow self-confirmed"), ("whatsapp_confirmed", "Active WhatsApp self-confirmed"), ("guardian_consent", "Guardian consent"),
+            ("upgrade_cash_paise", "Upgrade cash (INR)"), ("total_paid_paise", "Total including upgrade (INR)"),
+            ("upgrade_receipt_reference", "Upgrade cash receipt"), ("upgraded_at", "Upgraded at (UTC)"),
         ]
         workbook = Workbook(write_only=True)
         sheet = workbook.create_sheet("Registrations")
@@ -422,7 +441,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             cells = []
             for key, _ in columns:
                 value = row[key]
-                if key in {"amount_paise", "refunded_paise"}:
+                if key in {"amount_paise", "refunded_paise", "upgrade_cash_paise", "total_paid_paise"}:
                     cell = WriteOnlyCell(sheet, value=value / 100)
                     cell.number_format = "#,##0.00"
                 elif key == "pdf_ready":

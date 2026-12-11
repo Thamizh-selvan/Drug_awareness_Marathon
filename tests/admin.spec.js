@@ -129,7 +129,8 @@ test('admin records single and school cash entries and edits player details', as
   await expect(page.locator('#detail-values dt').filter({ hasText: /^Bib$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText('AK 260001');
   expect(await page.locator('#detail-values .printing-name').textContent()).toBe(player.tshirt_name);
   await page.locator('#edit-participant').click();
-  await expect(page.locator('#edit-form [name="category"]')).toBeDisabled();
+  await expect(page.locator('#edit-form [name="category"]')).toBeEnabled();
+  await expect(page.locator('#upgrade-settlement')).toBeHidden();
   await expect(page.locator('#edit-form [name="is_differently_abled"]')).toBeChecked();
   await page.locator('#edit-form [name="is_differently_abled"]').uncheck();
   await page.locator('#edit-form [name="name"]').fill('Corrected Cash Runner');
@@ -242,5 +243,106 @@ test('admin paid cash WhatsApp drafts exclude private responses and opt-in filte
     await mkdir('artifacts/admin', { recursive: true });
     await page.screenshot({ path: `artifacts/admin/whatsapp-opt-in-${width}.png`, fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+});
+
+for (const source of ['cash', 'razorpay']) {
+  test(`admin upgrades paid ${source} 3K entry only after cash settlement`, async ({ page }) => {
+    const record = {
+      id: '00000000-0000-4000-8000-000000000101', name: 'Upgrade Preview Runner', tshirt_name: 'UPGRADE PREVIEW',
+      source, payment_mode: 'live', status: source === 'cash' ? 'PAID_CASH' : 'CONFIRMED', category: '3k',
+      registration_number: 'AK 260101', bib: source === 'cash' ? null : 'AK 260101', amount_paise: 25000,
+      upgrade_cash_paise: 0, currency: 'INR', revision: 1, date_of_birth: '2000-01-01', prize_division: 'boys',
+      email: 'preview@example.com', phone: '+919000090000', shirt_size: '36', area_name: 'Kalpaganur',
+      post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109', policy_version: '2026-12-02-r2',
+      rules_acknowledged: true, no_refund_acknowledged: true, instagram_confirmed: true, whatsapp_confirmed: true,
+      guardian_consent: false, created_at: '2026-12-11T00:00:00Z', refunded_paise: 0
+    };
+    const requests = [];
+    await page.route('**/api/admin/**', route => {
+      const request = route.request();
+      if (new URL(request.url()).pathname.endsWith('/session')) return route.fulfill({ json: { csrf: 'upgrade-fixture', idle_seconds: 900 } });
+      if (request.method() === 'PATCH') {
+        const payload = request.postDataJSON(); requests.push(payload);
+        expect(request.headers()['x-admin-csrf']).toBe('upgrade-fixture');
+        expect(payload).toMatchObject({ category: '7k', revision: 1, upgrade_cash_received: true, upgrade_receipt_reference: 'UPGRADE-PREVIEW-001' });
+        expect(payload).not.toHaveProperty('amount_paise');
+        expect(payload).not.toHaveProperty('upgrade_cash_paise');
+        Object.assign(record, payload, { revision: 2, upgrade_cash_paise: 5000, upgraded_at: '2026-12-11T01:00:00Z' });
+        return route.fulfill({ json: { id: record.id, revision: 2 } });
+      }
+      return route.fulfill({ json: { items: [record], total: 1, differently_abled_paid_count: 0 } });
+    });
+    await page.goto('/admin');
+    await page.getByRole('button', { name: `Details for ${record.name}`, exact: true }).click();
+    await page.locator('#edit-participant').click();
+    const category = page.locator('#edit-form [name=category]');
+    await expect(category).toBeEnabled();
+    await expect(page.locator('#upgrade-settlement')).toBeHidden();
+    await category.selectOption('7k');
+    await expect(page.locator('#upgrade-amount')).toContainText('50.00');
+    await page.locator('#edit-form button[type=submit]').click();
+    expect(requests).toHaveLength(0);
+    await page.locator('#edit-form [name=upgrade_receipt_reference]').fill('UPGRADE-PREVIEW-001');
+    await page.locator('#edit-form button[type=submit]').click();
+    expect(requests).toHaveLength(0);
+    await page.locator('#edit-form [name=upgrade_cash_received]').check();
+    await category.selectOption('3k');
+    await expect(page.locator('#upgrade-settlement')).toBeHidden();
+    await category.selectOption('7k');
+    await expect(page.locator('#edit-form [name=upgrade_cash_received]')).not.toBeChecked();
+    await expect(page.locator('#edit-form [name=upgrade_receipt_reference]')).toHaveValue('');
+    await page.locator('#edit-form [name=date_of_birth]').fill('2011-12-28');
+    await page.locator('#edit-form [name=guardian_consent]').check();
+    await page.locator('#edit-form [name=upgrade_receipt_reference]').fill('UPGRADE-PREVIEW-001');
+    await page.locator('#edit-form [name=upgrade_cash_received]').check();
+    await page.locator('#edit-form button[type=submit]').click();
+    expect(requests).toHaveLength(0);
+    await page.locator('#edit-form [name=date_of_birth]').fill('2000-01-01');
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.locator('#upgrade-settlement').scrollIntoViewIfNeeded();
+      await mkdir('artifacts/admin', { recursive: true });
+      await page.screenshot({ path: `artifacts/admin/upgrade-${source}-${width}.png` });
+      expect(await page.locator('#edit-dialog').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    }
+    await page.locator('#edit-form button[type=submit]').click();
+    await expect(page.locator('#edit-dialog')).not.toBeVisible();
+    expect(requests).toHaveLength(1);
+    await expect(page.locator('#registration-rows tr').first().locator('td').nth(2)).toHaveText('7K');
+    await expect(page.locator('#registration-rows tr').first().locator('td').nth(4)).toContainText('300.00');
+    await expect(page.locator('#registration-rows tr').first().locator('td').nth(6)).toHaveText('AK 260101');
+    if (source === 'cash') {
+      const draft = new URL(await page.locator('#registration-rows .cash-whatsapp').getAttribute('href')).searchParams.get('text');
+      expect(draft).toContain('300.00'); expect(draft).toContain('7K');
+    }
+    await page.reload();
+    await page.getByRole('button', { name: `Details for ${record.name}`, exact: true }).click();
+    await expect(page.locator('#detail-values')).toContainText('UPGRADE-PREVIEW-001');
+    await page.locator('#edit-participant').click();
+    await expect(category).toHaveValue('7k');
+    await expect(category).toBeDisabled();
+    await expect(page.locator('#upgrade-settlement')).toBeHidden();
+  });
+}
+
+test('admin category selection stays locked for unpaid refunded test and 7K entries', async ({ page }) => {
+  const cases = [
+    { source: 'razorpay', payment_mode: 'live', status: 'PENDING', category: '3k' },
+    { source: 'razorpay', payment_mode: 'live', status: 'FAILED', category: '3k' },
+    { source: 'razorpay', payment_mode: 'live', status: 'REFUNDED', category: '3k' },
+    { source: 'razorpay', payment_mode: 'live', status: 'PARTIALLY_REFUNDED', category: '3k' },
+    { source: 'razorpay', payment_mode: 'test', status: 'CONFIRMED', category: '3k' },
+    { source: 'cash', status: 'PAID_CASH', category: '7k' }
+  ];
+  const items = cases.map((entry, index) => ({ id: `locked-${index}`, name: `Locked Preview ${index}`, registration_number: `AK 26010${index}`, tshirt_name: 'PREVIEW', date_of_birth: '2000-01-01', prize_division: 'boys', shirt_size: '36', currency: 'INR', amount_paise: entry.category === '7k' ? 30000 : 25000, created_at: '2026-12-11T00:00:00Z', ...entry }));
+  await page.route('**/api/admin/**', route => route.fulfill({ json: new URL(route.request().url()).pathname.endsWith('/session') ? { csrf: 'locked-upgrade-fixture', idle_seconds: 900 } : { items, total: items.length } }));
+  await page.goto('/admin');
+  for (const item of items) {
+    await page.getByRole('button', { name: `Details for ${item.name}`, exact: true }).click();
+    await page.locator('#edit-participant').click();
+    await expect(page.locator('#edit-form [name=category]')).toBeDisabled();
+    await expect(page.locator('#upgrade-settlement')).toBeHidden();
+    await page.locator('#close-edit').click();
   }
 });

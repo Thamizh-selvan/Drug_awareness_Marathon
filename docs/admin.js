@@ -95,6 +95,9 @@
   function displayBib(item) {
     return item.bib || (item.source === 'cash' && item.status === 'PAID_CASH' ? item.registration_number : null);
   }
+  function totalPaid(item) {
+    return item.amount_paise + (item.upgrade_cash_paise || 0);
+  }
   function whatsappLink(item) {
     if (item.source !== 'cash' || item.status !== 'PAID_CASH' || !item.registration_number || !/^\+?91[6-9][0-9]{9}$/.test(item.phone || '')) return null;
     const event = document.body.dataset;
@@ -104,7 +107,7 @@
     const draft = [
       `Hello ${item.name},`,
       `Your registration for ${event.eventName} is confirmed.`,
-      `Payment received by cash: ${money(item.amount_paise, item.currency)}.`,
+      `Payment received by cash: ${money(totalPaid(item), item.currency)}.`,
       `BIB / T-shirt number: ${item.registration_number}`,
       `Category: ${item.category.toUpperCase()}`,
       `Date: ${eventDate}`,
@@ -131,7 +134,7 @@
       if (whatsapp) participant.append(whatsapp);
       const contact = cell(row, item.phone || '-');
       const email = document.createElement('small'); email.textContent = item.email; contact.append(email);
-      cell(row, item.category.toUpperCase()); cell(row, item.shirt_size); cell(row, money(item.amount_paise, item.currency));
+      cell(row, item.category.toUpperCase()); cell(row, item.shirt_size); cell(row, money(totalPaid(item), item.currency));
       const status = document.createElement('span'); status.className = `status ${item.status.toLowerCase()}`; status.textContent = item.status === 'PAID_CASH' ? 'PAID BY CASH' : item.status.replaceAll('_', ' ');
       cell(row, '').append(status); cell(row, displayBib(item)); cell(row, date(item.created_at));
       const button = document.createElement('button');
@@ -218,7 +221,9 @@
       ['Differently abled (self-declared)', item.is_differently_abled === true ? 'Yes' : item.is_differently_abled === false ? 'Not selected' : 'Not recorded'],
       ['Area name', item.area_name], ['Post', item.post], ['Taluk', item.taluk], ['District', item.district], ['PIN code', item.pincode],
       ['Source', item.source], ['Category', item.category.toUpperCase()], ['T-shirt size', item.shirt_size],
-      ['Amount', money(item.amount_paise, item.currency)], ['Payment status', item.status], ['Bib', displayBib(item)],
+      ['Original payment', money(item.amount_paise, item.currency)], ['Upgrade cash', money(item.upgrade_cash_paise || 0, item.currency)],
+      ['Total including upgrade', money(totalPaid(item), item.currency)], ['Upgrade cash receipt', item.upgrade_receipt_reference], ['Upgraded at', item.upgraded_at ? date(item.upgraded_at) : null],
+      ['Payment status', item.status], ['Bib', displayBib(item)],
       ['Registered', date(item.created_at)], ['Razorpay order', item.order_id], ['Razorpay payment', item.payment_id],
       ['Refunded', money(item.refunded_paise, item.currency)], ['Email status', item.email_status], ['PDF generated', item.pdf_ready ? 'Yes' : 'No']
     ];
@@ -238,6 +243,10 @@
     const participant = Object.fromEntries(participantFields.map(field => [field, field === 'tshirt_name' ? form.elements.namedItem(field).value : form.elements.namedItem(field).value.trim()]));
     for (const field of confirmations) participant[field] = form.elements.namedItem(field).checked;
     if (form !== editForm || selectedItem?.is_differently_abled != null || form.elements.is_differently_abled.checked) participant.is_differently_abled = form.elements.is_differently_abled.checked;
+    if (form === editForm && selectedItem && participant.category !== selectedItem.category) {
+      participant.upgrade_cash_received = form.elements.upgrade_cash_received.checked;
+      participant.upgrade_receipt_reference = form.elements.upgrade_receipt_reference.value.trim();
+    }
     participant.email ||= null;
     if (/^[6-9][0-9]{9}$/.test(participant.phone)) participant.phone = '+91' + participant.phone;
     return participant;
@@ -256,6 +265,17 @@
     form.addEventListener('input', () => updateParticipantRules(form));
     form.addEventListener('change', () => updateParticipantRules(form));
   }
+  function updateUpgrade() {
+    const upgrading = selectedItem && editForm.elements.category.value !== selectedItem.category;
+    const settlement = document.getElementById('upgrade-settlement');
+    settlement.hidden = !upgrading; settlement.disabled = !upgrading;
+    document.getElementById('upgrade-amount').textContent = upgrading ? `Cash difference due: ${money(Number(editForm.elements.category.selectedOptions[0].dataset.amount) - selectedItem.amount_paise)}` : '';
+  }
+  editForm.elements.category.addEventListener('change', () => {
+    editForm.elements.upgrade_cash_received.checked = false;
+    editForm.elements.upgrade_receipt_reference.value = '';
+    updateUpgrade();
+  });
   function updateCashTotal() {
     const bulk = cashForm.elements.entry_mode.value === 'csv';
     const count = bulk ? cashPlayers.length : 1;
@@ -348,7 +368,10 @@
     for (const field of confirmations) editForm.elements.namedItem(field).checked = currentRules && selectedItem[field] === true;
     editForm.elements.is_differently_abled.checked = selectedItem.is_differently_abled === true;
     updateParticipantRules(editForm);
-    editForm.elements.category.disabled = true;
+    const paid = selectedItem.source === 'cash' && selectedItem.status === 'PAID_CASH' || selectedItem.source === 'razorpay' && selectedItem.payment_mode === 'live' && selectedItem.status === 'CONFIRMED';
+    const targetAmount = Number(editForm.elements.category.querySelector('option[value="7k"]').dataset.amount);
+    editForm.elements.category.disabled = !(paid && selectedItem.category === '3k' && selectedItem.registration_number && !selectedItem.upgrade_cash_paise && targetAmount > selectedItem.amount_paise);
+    updateUpgrade();
     editForm.elements.email.required = selectedItem.source !== 'cash';
     document.getElementById('edit-title').textContent = `Edit ${selectedItem.registration_number || 'participant'}`;
     document.getElementById('edit-notice').textContent = currentRules ? '' : 'Current rules have not been acknowledged. Obtain participant confirmations before saving.';
