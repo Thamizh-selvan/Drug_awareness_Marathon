@@ -129,9 +129,10 @@ def test_all_data_and_excel_are_protected_and_filtered(admin_site):
     workbook.close()
 
 
-def test_tshirt_vendor_export_is_private_paid_only_and_filtered(admin_site):
+@pytest.mark.parametrize("export_type", ["tshirts", "contacts"])
+def test_paid_exports_are_private_paid_only_and_filtered(admin_site, export_type):
     client, password, database = admin_site
-    endpoint = "/api/admin/export?export_type=tshirts"
+    endpoint = f"/api/admin/export?export_type={export_type}"
     assert client.post(endpoint).status_code == 401
     session = client.post("/api/admin/login", json={"password": password}).json()
     assert client.post(endpoint).status_code == 403
@@ -144,6 +145,8 @@ def test_tshirt_vendor_export_is_private_paid_only_and_filtered(admin_site):
     seed_registrations(client, database)
     engine = create_engine(f"sqlite:///{database}")
     with engine.begin() as connection:
+        for index in (0, 1):
+            connection.execute(update(entries).where(entries.c.id == saved[index]["id"]).values(name=payload["participants"][index]["tshirt_name"]))
         for index, (method, mode, status) in enumerate([
             ("razorpay", "live", "CONFIRMED"),
             ("razorpay", "test", "CONFIRMED"),
@@ -158,22 +161,33 @@ def test_tshirt_vendor_export_is_private_paid_only_and_filtered(admin_site):
     engine.dispose()
     exported = client.post(endpoint)
     assert exported.status_code == 200
-    assert 'filename="tshirt-printing.xlsx"' in exported.headers["content-disposition"]
+    filename = "paid-contacts.xlsx" if export_type == "contacts" else "tshirt-printing.xlsx"
+    assert f'filename="{filename}"' in exported.headers["content-disposition"]
     assert "no-store" in exported.headers["cache-control"]
     workbook = load_workbook(BytesIO(exported.content))
-    assert workbook.sheetnames == ["T-shirt printing"]
+    assert workbook.sheetnames == ["Paid contacts" if export_type == "contacts" else "T-shirt printing"]
     sheet = workbook.active
-    expected = [(payload["participants"][index]["tshirt_name"], "36", saved[index]["registration_number"]) for index in [0, 1, *range(9, 50)]]
-    assert list(sheet.values) == [("T-shirt printing name", "T-shirt size", "Registration number"), *expected]
-    assert sheet["A2"].data_type == "s"
-    assert sheet.max_column == 3 and sheet.max_row == 44
-    assert sheet.freeze_panes == "A2" and sheet.auto_filter.ref == "A1:C44"
+    if export_type == "contacts":
+        expected = [(participant["tshirt_name"] if index in (0, 1) else participant["name"], participant["phone"]) for index, participant in enumerate(payload["participants"]) if index in (0, 1) or index >= 8]
+        header = ("Participant name", "Contact number")
+        assert list(sheet.values) == [header, *sorted(expected)]
+        assert all(cell.data_type == "s" for row in sheet.iter_rows(min_row=2) for cell in row)
+        assert sheet.max_column == 2 and sheet.max_row == 45
+        assert sheet.auto_filter.ref == "A1:B45"
+    else:
+        expected = [(payload["participants"][index]["tshirt_name"], "36", saved[index]["registration_number"]) for index in [0, 1, *range(9, 50)]]
+        header = ("T-shirt printing name", "T-shirt size", "Registration number")
+        assert list(sheet.values) == [header, *expected]
+        assert sheet["A2"].data_type == "s"
+        assert sheet.max_column == 3 and sheet.max_row == 44
+        assert sheet.auto_filter.ref == "A1:C44"
+    assert sheet.freeze_panes == "A2"
     workbook.close()
     filtered = load_workbook(BytesIO(client.post(endpoint + "&source=razorpay&category=7k&shirt_size=36").content))
     assert list(filtered.active.values)[1:] == [expected[1]]
     filtered.close()
     empty = load_workbook(BytesIO(client.post(endpoint + "&status=REFUNDED").content))
-    assert empty.active.max_row == 1 and empty.active.max_column == 3
+    assert list(empty.active.values) == [header]
     empty.close()
     assert client.post("/api/admin/export?export_type=unknown").status_code == 422
 

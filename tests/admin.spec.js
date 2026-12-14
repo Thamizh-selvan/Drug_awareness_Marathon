@@ -5,7 +5,7 @@ test('admin sign-in, filters, details and export keep participant data protected
   let signedIn = false;
   let exportHeaders;
   let exportType;
-  let failVendorExport = false;
+  let failExportType;
   const session = { csrf: 'browser-fixture-only', idle_seconds: 900 };
   const participant = { id: 'fixture-registration', source: 'razorpay', name: '<img src=x onerror=alert(1)>', email: 'runner@example.com', phone: '+919000090000', category: '7k', shirt_size: '50', amount_paise: 30000, currency: 'INR', status: 'CONFIRMED', bib: 'TEST-000001', created_at: '2026-11-30T00:00:00Z', order_id: 'order_fixture', payment_id: 'pay_fixture', refunded_paise: 0, email_status: 'disabled', pdf_ready: true };
   await page.route('**/api/admin/**', route => {
@@ -24,7 +24,7 @@ test('admin sign-in, filters, details and export keep participant data protected
       expect(url.searchParams.has('page')).toBe(false);
       expect(exportHeaders['x-demo-request']).toBe('1');
       expect(route.request().method()).toBe('POST');
-      if (failVendorExport && exportType === 'tshirts') return route.fulfill({ status: 500, json: { detail: 'Unable to prepare vendor export.' } });
+      if (exportType === failExportType) return route.fulfill({ status: 500, json: { detail: 'Unable to prepare export.' } });
       return route.fulfill({ contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: 'workbook-fixture' });
     }
     const found = url.searchParams.get('query') !== 'missing';
@@ -67,10 +67,18 @@ test('admin sign-in, filters, details and export keep participant data protected
   expect(exportType).toBe('tshirts');
   expect(exportHeaders['x-admin-csrf']).toBe(session.csrf);
   await expect(page.locator('#notice')).toHaveText('T-shirt list downloaded.');
-  failVendorExport = true;
-  await page.locator('#export-tshirts').click();
-  await expect(page.locator('#notice')).toContainText('Unable to prepare vendor export.');
-  await expect(page.locator('#export-tshirts')).toBeEnabled();
+  const contactDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export contacts', exact: true }).click();
+  expect((await contactDownload).suggestedFilename()).toBe('paid-contacts.xlsx');
+  expect(exportType).toBe('contacts');
+  expect(exportHeaders['x-admin-csrf']).toBe(session.csrf);
+  await expect(page.locator('#notice')).toHaveText('Contact list downloaded.');
+  for (const kind of ['tshirts', 'contacts']) {
+    failExportType = kind;
+    await page.locator(`#export-${kind}`).click();
+    await expect(page.locator('#notice')).toContainText('Unable to prepare export.');
+    await expect(page.locator(`#export-${kind}`)).toBeEnabled();
+  }
   await page.locator('#logout').click();
   await expect(page.locator('#login-view')).toBeVisible();
   await expect(page.locator('#registration-rows')).toBeEmpty();
@@ -80,7 +88,7 @@ test('admin sign-in, filters, details and export keep participant data protected
   await page.locator('#login-submit').click();
   await expect(page.locator('#registration-rows')).toContainText(participant.name);
   signedIn = false;
-  await page.locator('#export-tshirts').click();
+  await page.locator('#export-contacts').click();
   await expect(page.locator('#login-view')).toBeVisible();
   await expect(page.locator('#registration-rows')).toBeEmpty();
 });

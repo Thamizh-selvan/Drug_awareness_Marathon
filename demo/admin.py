@@ -401,22 +401,28 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         return {"items": [award_details(row) for row in rows], "total": total, "page": page, "page_size": page_size, "differently_abled_paid_count": opted_in_paid}
 
     @application.post("/api/admin/export")
-    def excel_export(request: Request, session=Depends(require_admin), statement=Depends(filtered_records), export_type: Literal["registrations", "tshirts"] = "registrations"):
+    def excel_export(request: Request, session=Depends(require_admin), statement=Depends(filtered_records), export_type: Literal["registrations", "tshirts", "contacts"] = "registrations"):
         csrf_check(request, session)
         vendor = export_type == "tshirts"
-        if vendor:
+        contacts = export_type == "contacts"
+        if vendor or contacts:
             statement = statement.where(
                 or_((records.c.source == "cash") & (records.c.status == "PAID_CASH"),
                     (records.c.source == "razorpay") & (records.c.payment_mode == "live") & (records.c.status == "CONFIRMED")),
+            )
+        if vendor:
+            statement = statement.where(
                 records.c.registration_number.is_not(None), records.c.registration_number != "",
             ).with_only_columns(records.c.tshirt_name, records.c.shirt_size, records.c.registration_number).order_by(records.c.registration_number, records.c.id)
+        elif contacts:
+            statement = statement.with_only_columns(records.c.name, records.c.phone).order_by(records.c.name, records.c.id, records.c.source)
         else:
             statement = statement.order_by(records.c.created_at.desc(), records.c.id, records.c.source)
         with engine.connect() as connection:
             rows = connection.execute(statement.limit(10001)).mappings().all()
         if len(rows) > 10000:
             raise HTTPException(413, "Too many registrations. Narrow the filters before exporting.")
-        columns = [("tshirt_name", "T-shirt printing name"), ("shirt_size", "T-shirt size"), ("registration_number", "Registration number")] if vendor else [
+        columns = [("name", "Participant name"), ("phone", "Contact number")] if contacts else [("tshirt_name", "T-shirt printing name"), ("shirt_size", "T-shirt size"), ("registration_number", "Registration number")] if vendor else [
             ("id", "Registration ID"), ("source", "Source"), ("name", "Runner name"),
             ("email", "Email"), ("phone", "WhatsApp number"), ("category", "Category"), ("shirt_size", "T-shirt size"),
             ("amount_paise", "Amount (INR)"), ("currency", "Currency"), ("status", "Payment status"),
@@ -436,10 +442,13 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             ("upgrade_receipt_reference", "Upgrade cash receipt"), ("upgraded_at", "Upgraded at (UTC)"),
         ]
         workbook = Workbook(write_only=True)
-        sheet = workbook.create_sheet("T-shirt printing" if vendor else "Registrations")
+        sheet = workbook.create_sheet("Paid contacts" if contacts else "T-shirt printing" if vendor else "Registrations")
         sheet.freeze_panes = "A2"
         if vendor:
             for column, width in (("A", 40), ("B", 16), ("C", 24)):
+                sheet.column_dimensions[column].width = width
+        elif contacts:
+            for column, width in (("A", 40), ("B", 24)):
                 sheet.column_dimensions[column].width = width
         heading = []
         for _, label in columns:
@@ -449,7 +458,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             heading.append(cell)
         sheet.append(heading)
         for row in rows:
-            if not vendor:
+            if not (vendor or contacts):
                 row = award_details(row)
             cells = []
             for key, _ in columns:
@@ -470,7 +479,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         buffer = BytesIO()
         workbook.save(buffer)
         logger.info("admin action=export kind=%s rows=%d", export_type, len(rows))
-        filename = "tshirt-printing.xlsx" if vendor else "registrations.xlsx"
+        filename = "paid-contacts.xlsx" if contacts else "tshirt-printing.xlsx" if vendor else "registrations.xlsx"
         return Response(buffer.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
     templates = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"), autoescape=select_autoescape(["html"]))

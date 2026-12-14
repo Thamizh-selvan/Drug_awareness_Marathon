@@ -112,6 +112,18 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     assert workbook.active.max_row == 2
     assert workbook.active["C2"].value == "AK 260001"
     workbook.close()
+    contacts = client.post("/api/admin/export?export_type=contacts")
+    assert contacts.status_code == 200
+    workbook = load_workbook(BytesIO(contacts.content))
+    assert workbook.sheetnames == ["Paid contacts"]
+    assert workbook.active.max_column == 2 and workbook.active.max_row == 51
+    expected = sorted(("Corrected Postgres Runner" if index == 0 else participant["name"], participant["phone"]) for index, participant in enumerate(payload["participants"]))
+    assert list(workbook.active.values) == [("Participant name", "Contact number"), *expected]
+    workbook.close()
+    filtered = client.post("/api/admin/export?export_type=contacts&category=7k&query=AK%20260001")
+    workbook = load_workbook(BytesIO(filtered.content))
+    assert list(workbook.active.values) == [("Participant name", "Contact number"), ("Corrected Postgres Runner", payload["participants"][0]["phone"])]
+    workbook.close()
     assert client.post("/api/admin/logout").status_code == 204
     assert client.get("/api/admin/registrations").status_code == 401
 

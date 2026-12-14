@@ -391,7 +391,8 @@
   document.getElementById('close-edit').addEventListener('click', () => editDialog.close());
   for (const [button, kind, filename] of [
     [exportButton, 'registrations', 'registrations.xlsx'],
-    [document.getElementById('export-tshirts'), 'tshirts', 'tshirt-printing.xlsx']
+    [document.getElementById('export-tshirts'), 'tshirts', 'tshirt-printing.xlsx'],
+    [document.getElementById('export-contacts'), 'contacts', 'paid-contacts.xlsx']
   ]) {
     button.addEventListener('click', async () => {
       const session = csrf; button.disabled = true; message('Preparing Excel export...');
@@ -402,7 +403,7 @@
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a'); link.href = url; link.download = filename;
         document.body.append(link); link.click(); link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000); message(kind === 'tshirts' ? 'T-shirt list downloaded.' : 'Excel export downloaded.');
+        setTimeout(() => URL.revokeObjectURL(url), 1000); message(kind === 'contacts' ? 'Contact list downloaded.' : kind === 'tshirts' ? 'T-shirt list downloaded.' : 'Excel export downloaded.');
       } catch (error) { if (csrf === session) message(error.message, true); }
       finally { button.disabled = false; }
     });
