@@ -389,19 +389,24 @@
     finally { button.disabled = false; }
   });
   document.getElementById('close-edit').addEventListener('click', () => editDialog.close());
-  exportButton.addEventListener('click', async () => {
-    const session = csrf; exportButton.disabled = true; message('Preparing Excel export...');
-    try {
-      const response = await api(`/api/admin/export?${parameters(false)}`, { method: 'POST', signal: AbortSignal.timeout(60000) });
-      const blob = await response.blob();
-      if (!csrf || csrf !== session) return;
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a'); link.href = url; link.download = 'registrations.xlsx';
-      document.body.append(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000); message('Excel export downloaded.');
-    } catch (error) { message(error.message, true); }
-    finally { exportButton.disabled = false; }
-  });
+  for (const [button, kind, filename] of [
+    [exportButton, 'registrations', 'registrations.xlsx'],
+    [document.getElementById('export-tshirts'), 'tshirts', 'tshirt-printing.xlsx']
+  ]) {
+    button.addEventListener('click', async () => {
+      const session = csrf; button.disabled = true; message('Preparing Excel export...');
+      try {
+        const response = await api(`/api/admin/export?${parameters(false)}&export_type=${kind}`, { method: 'POST', signal: AbortSignal.timeout(60000) });
+        const blob = await response.blob();
+        if (!csrf || csrf !== session) return;
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a'); link.href = url; link.download = filename;
+        document.body.append(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000); message(kind === 'tshirts' ? 'T-shirt list downloaded.' : 'Excel export downloaded.');
+      } catch (error) { if (csrf === session) message(error.message, true); }
+      finally { button.disabled = false; }
+    });
+  }
   api('/api/admin/session').then(response => response.json()).then(start).catch(error => {
     showLogin(error.message === 'Administrator sign-in required.' ? 'Sign in to continue.' : error.message);
   });

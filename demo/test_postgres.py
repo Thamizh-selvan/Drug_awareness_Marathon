@@ -101,6 +101,17 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     workbook = load_workbook(BytesIO(exported.content))
     assert workbook.active.max_row == 52
     workbook.close()
+    vendor = client.post("/api/admin/export?export_type=tshirts")
+    assert vendor.status_code == 200
+    workbook = load_workbook(BytesIO(vendor.content))
+    assert workbook.active.max_column == 3 and workbook.active.max_row == 51
+    assert list(workbook.active.values)[1] == (payload["participants"][0]["tshirt_name"], "36", "AK 260001")
+    workbook.close()
+    filtered = client.post("/api/admin/export?export_type=tshirts&category=7k&query=AK%20260001")
+    workbook = load_workbook(BytesIO(filtered.content))
+    assert workbook.active.max_row == 2
+    assert workbook.active["C2"].value == "AK 260001"
+    workbook.close()
     assert client.post("/api/admin/logout").status_code == 204
     assert client.get("/api/admin/registrations").status_code == 401
 
