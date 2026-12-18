@@ -127,7 +127,13 @@
       html:lang(ta) .hero h1, .hero .hero-copy { max-width: calc(64vw - 36px); }
     }
     .hero .tamil { font-size: 17px; }
-    .hero-copy { max-width: 780px; }
+    .hero .hero-copy, .hero .hero-slogan { max-width: calc(51vw - 136px); overflow-wrap: anywhere; }
+    .hero-copy > strong, .hero-copy > span, .hero-slogan > strong, .hero-slogan > span { display: block; }
+    .hero-copy > strong { text-transform: uppercase; }
+    .hero-slogan > strong { color: var(--gold); }
+    @media (max-width: 800px) {
+      .hero .hero-copy, .hero .hero-slogan { max-width: calc(64vw - 36px); }
+    }
     .hero-meta { margin-top: 24px; display: grid; grid-template-columns: 1fr 1.3fr; gap: 24px; max-width: 650px; }
     .hero-meta p { margin-bottom: 4px; }
     .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 28px; margin-top: 20px; }
@@ -398,6 +404,7 @@
         <h1 data-copy="name">{{ event.name_en }}</h1>
         <p class="tamil" lang="ta" data-copy="nameTamil">{{ event.name_ta }}</p>
         <p class="hero-copy"><strong data-copy="tagline">{{ event.tagline_en }}</strong> <span lang="ta" class="tamil" data-copy="taglineTamil">{{ event.tagline_ta }}</span></p>
+        <p class="hero-slogan" data-i18n-skip><strong class="tamil" lang="ta">போதையற்ற சமூகத்திற்காக ஓடுவோம்!</strong><span lang="en">Let's Run for a Drug-Free Society!</span></p>
         <div class="hero-meta"><p><strong data-copy="date">{{ copy.date }}</strong><br>Start: {{ start_time_label }} IST</p><p data-copy="venue">{{ event.venue }}</p></div>
         <div class="hero-actions">
           <a class="flag" href="{{ '#test-checkout' if live_payments else '#registration' }}">Register</a>

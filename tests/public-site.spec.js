@@ -61,6 +61,14 @@ test('Official channels and new branding are prominent across viewports and lang
       expect(await page.locator('.brand img').evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(await channels.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await expect(page.locator('.hero [data-copy="tagline"]')).toHaveText(language === 'ta' ? 'போதைப்பொருள் ஒழிப்புக்கான ஓட்டம்' : 'Fight Against Drugs');
+      await expect(page.locator('.hero [data-copy="taglineTamil"]')).toHaveText('போதைப்பொருள் ஒழிப்புக்கான ஓட்டம்');
+      await expect(page.locator('.hero-slogan [lang="ta"]')).toHaveText('போதையற்ற சமூகத்திற்காக ஓடுவோம்!');
+      await expect(page.locator('.hero-slogan [lang="en"]')).toHaveText("Let's Run for a Drug-Free Society!");
+      for (const text of await page.locator('.hero-copy, .hero-slogan').all()) {
+        expect(await text.evaluate(element => element.getBoundingClientRect().right)).toBeLessThan(width * (width <= 800 ? 0.64 : 0.51) - 8);
+        expect(await text.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      }
       if (width <= 600) {
         expect(await page.locator('.hero-copy').evaluate(element => element.getBoundingClientRect().right)).toBeLessThan(width * 0.64 - 8);
       }
