@@ -60,14 +60,21 @@
         <button id="refresh" type="submit" class="secondary">Refresh</button>
       </form>
       <div class="table-heading"><p id="result-count" aria-live="polite"></p><label>Rows<select id="page-size"><option>25</option><option>50</option><option>100</option></select></label></div>
+      <div class="selection-actions"><span id="selection-count" role="status">0 selected on this page</span><button id="delete-selected" class="danger" type="button" disabled><img src="/admin-delete.svg" width="18" height="18" alt=""><span>Delete selected (0)</span></button></div>
       <p id="differently-abled-count" aria-live="polite"></p>
       <div class="table-region" role="region" aria-label="Registrations" tabindex="0">
-        <table><thead><tr><th scope="col">Participant</th><th scope="col">Contact</th><th scope="col">Category</th><th scope="col">Shirt</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Bib</th><th scope="col">Registered</th><th scope="col"><span class="sr-only">Details</span></th></tr></thead><tbody id="registration-rows"></tbody></table>
+        <table><thead><tr><th scope="col" class="selection-cell"><input id="select-page" type="checkbox" aria-label="Select all eligible entries on this page" title="Select all eligible entries on this page" disabled></th><th scope="col">Participant</th><th scope="col">Contact</th><th scope="col">Category</th><th scope="col">Shirt</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Bib</th><th scope="col">Registered</th><th scope="col"><span class="sr-only">Details</span></th></tr></thead><tbody id="registration-rows"></tbody></table>
       </div>
       <p id="empty" hidden>No registrations match these filters.</p>
       <nav class="pagination" aria-label="Results pages"><button id="previous" class="secondary" type="button" disabled>Previous</button><span id="page-number"></span><button id="next" class="secondary" type="button" disabled>Next</button></nav>
     </section>
   </main>
+  <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-warning">
+    <div class="dialog-heading"><h2 id="delete-title">Permanently delete registrations?</h2><button id="cancel-delete" class="secondary" type="button">Cancel</button></div>
+    <p id="delete-warning">These unpaid entries will be permanently removed. This cannot be undone. Paid entries, issued BIBs and entries linked to payment orders are protected.</p>
+    <ul id="delete-entries"></ul>
+    <form id="delete-form"><label for="delete-confirmation">Type DELETE to confirm<input id="delete-confirmation" name="confirmation" pattern="DELETE" maxlength="6" autocomplete="off" spellcheck="false" required></label><button id="confirm-delete" class="danger" type="submit" disabled><img src="/admin-delete.svg" width="18" height="18" alt="">Permanently delete</button></form>
+  </dialog>
   <dialog id="registration-details" aria-labelledby="details-title"><div class="dialog-heading"><h2 id="details-title">Registration details</h2><button id="close-details" class="secondary" type="button">Close</button></div><dl id="detail-values"></dl><div id="detail-whatsapp"></div><button id="edit-participant" class="primary" type="button">Edit participant</button></dialog>
   <dialog id="edit-dialog" aria-labelledby="edit-title"><div class="dialog-heading"><h2 id="edit-title">Edit participant</h2><button id="close-edit" class="secondary" type="button">Close</button></div><p id="edit-notice" role="status"></p><form id="edit-form"><fieldset class="participant-fields">{{ participant_fields('edit') }}</fieldset>
     <fieldset id="upgrade-settlement" hidden disabled>

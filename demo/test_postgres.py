@@ -11,11 +11,11 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 import pytest
 import razorpay
-from sqlalchemy import insert, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.engine import URL
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from demo.admin import PASSWORD_HASHER
+from demo.admin import PASSWORD_HASHER, audit
 from demo.app import create_app
 from demo.database import database_engine, padded_number, serialize_writes
 from demo.razorpay_payments import allocate_number, entries, numbers
@@ -126,6 +126,38 @@ def test_postgres_cash_online_payment_and_export(postgres_site):
     workbook.close()
     assert client.post("/api/admin/logout").status_code == 204
     assert client.get("/api/admin/registrations").status_code == 401
+
+
+def test_postgres_admin_delete_is_atomic_and_serialized(postgres_site):
+    client, _, secret, engine = postgres_site
+    identifier = str(uuid4())
+    with engine.begin() as connection:
+        connection.execute(insert(entries).values(id=identifier, owner_hash="delete-fixture", request_key=str(uuid4()), name="Unpaid duplicate", email="duplicate@example.com", phone="+919000090001", category="3k", shirt_size="36", amount_paise=25000, currency="INR", status="FAILED", created_at="2026-12-18T00:00:00+00:00"))
+    simulator = client.post("/api/demo/registrations", json={"name": "Simulator duplicate", "phone": "+919000090000", "category": "3k", "shirt_size": "28", "request_key": str(uuid4()), "demo_only": True}).json()
+    assert client.post(f"/api/demo/registrations/{simulator['id']}/payment", json={"outcome": "failed"}).status_code == 200
+    order, _ = register(client)
+    unpaid = {"id": identifier, "source": "razorpay", "revision": 1, "status": "FAILED"}
+    ordered = {"id": order["id"], "source": "razorpay", "revision": 1, "status": "PENDING"}
+    endpoint = "/api/admin/registrations/delete"
+    rejected = client.post(endpoint, json={"confirmation": "DELETE", "entries": [unpaid, ordered]})
+    assert rejected.status_code == 409 and "Razorpay order" in rejected.json()["detail"]
+    with engine.connect() as connection:
+        assert connection.execute(select(entries).where(entries.c.id == identifier)).first() is not None
+        assert connection.execute(select(audit).where(audit.c.action == "registration_deleted")).first() is None
+    payload = {"confirmation": "DELETE", "entries": [unpaid, {"id": simulator["id"], "source": "simulator", "revision": 0, "status": "FAILED"}]}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: client.post(endpoint, json=payload), range(2)))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    with engine.connect() as connection:
+        assert connection.execute(select(entries).where(entries.c.id == identifier)).first() is None
+        assert connection.scalar(select(func.count()).select_from(audit).where(audit.c.action == "registration_deleted")) == 2
+    assert client.get("/api/admin/registrations").json()["total"] == 1
+    assert deliver(client, secret, payment_event(order), "evt_delete_protected_payment").status_code == 200
+    ordered["status"] = "CONFIRMED"
+    assert client.post(endpoint, json={"confirmation": "DELETE", "entries": [ordered]}).status_code == 409
+    with engine.connect() as connection:
+        assert connection.scalar(select(entries.c.status).where(entries.c.id == order["id"])) == "CONFIRMED"
+        assert connection.scalar(select(numbers.c.id).where(numbers.c.registration_id == order["id"])) is not None
 
 
 def test_postgres_optional_declaration_migration_preserves_old_records(postgres_site):

@@ -26,7 +26,7 @@ from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationError
 from sqlalchemy import Column, Float, Integer, MetaData, String, Table, case, delete, func, insert, literal, or_, select, union_all, update
 
-from demo.razorpay_payments import ACKNOWLEDGEMENTS, POLICY_VERSION, ParticipantDetails, allocate_number, entries, jobs, numbers, race_day_age, refunds, validate_eligibility
+from demo.razorpay_payments import ACKNOWLEDGEMENTS, POLICY_VERSION, ParticipantDetails, allocate_number, bibs, entries, jobs, numbers, race_day_age, refunds, validate_eligibility
 from demo.database import padded_number, serialize_writes
 
 admin_metadata = MetaData()
@@ -72,6 +72,20 @@ class ParticipantEdit(CashParticipant):
     revision: int = Field(ge=1)
     upgrade_cash_received: bool = Field(default=False, strict=True)
     upgrade_receipt_reference: str = Field(default="", max_length=120)
+
+
+class RegistrationDeletion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    source: Literal["razorpay", "cash", "simulator"]
+    revision: int = Field(ge=0, strict=True)
+    status: str = Field(min_length=1, max_length=32)
+
+
+class RegistrationDeletionBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmation: Literal["DELETE"]
+    entries: list[RegistrationDeletion] = Field(min_length=1, max_length=100)
 
 
 IDLE_SECONDS = 15 * 60
@@ -354,7 +368,53 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             *(literal(False).label(field) for field in ACKNOWLEDGEMENTS),
         ).join(demo_payments, demo_payments.c.registration_id == demo_entries.c.id),
     ).subquery()
-    records = select(combined, numbers.c.code.label("registration_number")).outerjoin(numbers, numbers.c.registration_id == combined.c.id).subquery()
+    records = select(
+        combined, numbers.c.code.label("registration_number"),
+        numbers.c.id.is_not(None).label("has_issued_number"),
+        select(bibs.c.id).where(bibs.c.registration_id == combined.c.id).exists().label("has_bib_history"),
+        select(jobs.c.registration_id).where(jobs.c.registration_id == combined.c.id).exists().label("has_confirmation"),
+    ).outerjoin(numbers, numbers.c.registration_id == combined.c.id).subquery()
+
+    def deletion_blocked_reason(row):
+        if row["source"] == "cash" or row["status"] not in {"PENDING", "FAILED", "CANCELLED"}:
+            return "Paid, refunded or processing registrations cannot be deleted."
+        if row["has_issued_number"] or row["has_bib_history"] or row["bib"]:
+            return "An issued registration number or BIB protects this entry."
+        if row["payment_id"] or row["refunded_paise"] or row["upgrade_cash_paise"] or row["receipt_reference"] or row["cash_batch_id"] or row["has_confirmation"]:
+            return "Payment or confirmation history protects this entry."
+        if row["order_id"]:
+            return "A Razorpay order may still receive payment, even after a failed attempt."
+        return ""
+
+    @application.post("/api/admin/registrations/delete")
+    def delete_registrations(payload: RegistrationDeletionBatch, request: Request, session=Depends(require_admin)):
+        csrf_check(request, session)
+        identifiers = {(entry.source, str(entry.id)) for entry in payload.entries}
+        if len(identifiers) != len(payload.entries):
+            raise HTTPException(422, "Select each registration only once.")
+        with engine.begin() as connection:
+            serialize_writes(connection)
+            selected = []
+            for entry in payload.entries:
+                current = connection.execute(select(records).where(records.c.id == str(entry.id), records.c.source == entry.source)).mappings().first()
+                if not current or current["revision"] != entry.revision or current["status"] != entry.status:
+                    raise HTTPException(409, "A selected registration changed or no longer exists. Nothing was deleted. Refresh and select again.")
+                reason = deletion_blocked_reason(current)
+                if reason:
+                    raise HTTPException(409, f"Nothing was deleted. {reason}")
+                selected.append(current)
+            now = datetime.now(timezone.utc).isoformat()
+            for current in selected:
+                if current["source"] == "simulator":
+                    connection.execute(delete(demo_payments).where(demo_payments.c.registration_id == current["id"]))
+                    connection.execute(delete(demo_entries).where(demo_entries.c.id == current["id"]))
+                else:
+                    connection.execute(delete(entries).where(entries.c.id == current["id"]))
+                connection.execute(insert(audit).values(
+                    action="registration_deleted", record_id=current["id"], credential=session["credential"],
+                    fields=json.dumps({field: current[field] for field in ("source", "status", "revision", "payment_mode")}), created_at=now,
+                ))
+        return {"deleted": len(selected)}
 
     def filtered_records(
         query: str = Query("", max_length=120),
@@ -380,7 +440,8 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         return statement
 
     def award_details(row):
-        result = {**row, "race_day_age": None, "competitive_prize_eligible": None, "total_paid_paise": row["amount_paise"] + row["upgrade_cash_paise"]}
+        reason = deletion_blocked_reason(row)
+        result = {**row, "race_day_age": None, "competitive_prize_eligible": None, "total_paid_paise": row["amount_paise"] + row["upgrade_cash_paise"], "can_delete": not reason, "deletion_blocked_reason": reason}
         if row["date_of_birth"]:
             age = race_day_age(row["date_of_birth"], config)
             category = next(item for item in config["categories"] if item["id"] == row["category"])

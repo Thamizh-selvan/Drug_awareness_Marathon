@@ -13,6 +13,9 @@ label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-w
 .primary { background: var(--green); color: white; border-color: var(--green); }
 .primary img { filter: invert(1); }
 .primary:hover:not(:disabled) { background: #205749; }
+.danger { background: var(--red); border-color: var(--red); color: white; }
+.danger img { filter: invert(1); }
+.danger:hover:not(:disabled) { background: #85202c; }
 .secondary, .icon-button { background: var(--paper); color: var(--ink); }
 .secondary:hover:not(:disabled), .icon-button:hover:not(:disabled) { background: #e9eeeb; }
 .icon-button { width: 40px; height: 40px; padding: 8px; flex: 0 0 auto; }
@@ -44,7 +47,15 @@ th { padding: 12px; font-size: 11px; text-transform: uppercase; color: var(--mut
 td { padding: 14px 12px; border-top: 1px solid #e3e9e5; vertical-align: top; font-size: 13px; overflow-wrap: anywhere; max-width: 250px; }
 td strong { display: block; font-size: 14px; font-weight: 600; }
 td small { display: block; color: var(--muted); margin-top: 4px; }
-td:nth-child(5), td:nth-child(7) { white-space: nowrap; }
+#registration-rows td:nth-child(6), #registration-rows td:nth-child(8) { white-space: nowrap; }
+.selection-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.selection-cell { width: 44px; }
+.selection-cell input { width: 20px; height: 20px; min-height: 20px; margin: 0; accent-color: var(--green); }
+#registration-rows tr.selected { background: #e5f1eb; }
+.deletion-protection { font-size: 11px; }
+#delete-entries { max-height: 240px; overflow-y: auto; overflow-wrap: anywhere; padding-left: 24px; }
+#delete-form { display: grid; gap: 16px; }
+#delete-form button { justify-self: start; }
 tbody tr:hover { background: #f6f9f7; }
 .status { display: inline-block; padding: 2px 6px; border-radius: 3px; background: #edf0f2; font-size: 11px; font-weight: 700; }
 .status.confirmed, .status.success { background: #d9eee3; color: #164b2e; }

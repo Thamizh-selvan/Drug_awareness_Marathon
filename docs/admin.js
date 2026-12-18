@@ -13,6 +13,17 @@
   const editDialog = document.getElementById('edit-dialog');
   const editForm = document.getElementById('edit-form');
   const cashPreview = document.getElementById('cash-preview');
+  const deleteButton = document.getElementById('delete-selected');
+  const selectPage = document.getElementById('select-page');
+  const deleteDialog = document.getElementById('delete-dialog');
+  const deleteForm = document.getElementById('delete-form');
+  const deleteConfirmation = document.getElementById('delete-confirmation');
+  const confirmDelete = document.getElementById('confirm-delete');
+  const cancelDelete = document.getElementById('cancel-delete');
+  const deleteEntries = document.getElementById('delete-entries');
+  const selectedEntries = new Map();
+  let deleteSnapshot = [];
+  let deleting = false;
   let selectedItem;
   let cashKey;
   let cashPlayers = [];
@@ -40,6 +51,8 @@
     clearTimeout(idleTimer);
     clearTimeout(searchTimer);
     csrf = ''; items = []; total = 0; page = 1;
+    deleting = false; deleteSnapshot = []; selectedEntries.clear();
+    deleteDialog.close(); deleteForm.reset(); deleteEntries.replaceChildren(); updateSelection();
     rows.replaceChildren();
     document.getElementById('detail-values').replaceChildren();
     document.getElementById('result-count').textContent = '';
@@ -126,10 +139,18 @@
     rows.replaceChildren();
     for (const [index, item] of items.entries()) {
       const row = document.createElement('tr');
+      const selection = cell(row, ''); selection.className = 'selection-cell';
+      const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.dataset.deleteIndex = index;
+      checkbox.setAttribute('aria-label', `Select ${item.name}`); selection.append(checkbox);
       const participant = cell(row, '');
       const name = document.createElement('strong'); name.textContent = item.name;
       const source = document.createElement('small'); source.textContent = [item.registration_number, item.source === 'cash' ? 'Paid by cash' : item.source === 'razorpay' ? (item.payment_mode === 'live' ? 'Razorpay live' : 'Razorpay test') : 'Simulator'].filter(Boolean).join(' / ');
       participant.append(name, source);
+      if (item.can_delete !== true) {
+        const reason = document.createElement('small'); reason.className = 'deletion-protection'; reason.id = `delete-reason-${index}`;
+        reason.textContent = item.deletion_blocked_reason || 'Deletion is not available for this entry.';
+        participant.append(reason); checkbox.title = reason.textContent; checkbox.setAttribute('aria-describedby', reason.id);
+      }
       const whatsapp = whatsappLink(item);
       if (whatsapp) participant.append(whatsapp);
       const contact = cell(row, item.phone || '-');
@@ -149,12 +170,83 @@
     document.getElementById('previous').disabled = page <= 1;
     document.getElementById('next').disabled = page * pageSize >= total;
     document.getElementById('empty').hidden = items.length !== 0;
+    updateSelection();
   }
+  function selectionKey(item) { return `${item.source}:${item.id}`; }
+  function updateSelection() {
+    const busy = deleting || workspace.getAttribute('aria-busy') === 'true';
+    const eligible = items.filter(item => item.can_delete === true);
+    for (const checkbox of rows.querySelectorAll('[data-delete-index]')) {
+      const item = items[Number(checkbox.dataset.deleteIndex)];
+      checkbox.disabled = busy || !item || item.can_delete !== true;
+      checkbox.checked = Boolean(item && selectedEntries.has(selectionKey(item)));
+      checkbox.closest('tr').classList.toggle('selected', checkbox.checked);
+    }
+    selectPage.disabled = busy || !eligible.length || !csrf;
+    selectPage.checked = eligible.length > 0 && selectedEntries.size === eligible.length;
+    selectPage.indeterminate = selectedEntries.size > 0 && selectedEntries.size < eligible.length;
+    deleteButton.disabled = busy || !selectedEntries.size || !csrf;
+    deleteButton.querySelector('span').textContent = `Delete selected (${selectedEntries.size})`;
+    document.getElementById('selection-count').textContent = `${selectedEntries.size} selected on this page`;
+    confirmDelete.disabled = deleting || !csrf || deleteConfirmation.value !== 'DELETE' || !deleteSnapshot.length;
+    deleteConfirmation.disabled = deleting;
+    cancelDelete.disabled = deleting;
+  }
+  rows.addEventListener('change', event => {
+    const checkbox = event.target.closest('[data-delete-index]');
+    if (!checkbox || checkbox.disabled) return;
+    const item = items[Number(checkbox.dataset.deleteIndex)];
+    if (item?.can_delete !== true) return;
+    if (checkbox.checked) selectedEntries.set(selectionKey(item), item);
+    else selectedEntries.delete(selectionKey(item));
+    updateSelection();
+  });
+  selectPage.addEventListener('change', () => {
+    if (selectPage.disabled) return;
+    selectedEntries.clear();
+    if (selectPage.checked) for (const item of items) if (item.can_delete === true) selectedEntries.set(selectionKey(item), item);
+    updateSelection();
+  });
+  deleteButton.addEventListener('click', () => {
+    if (deleteButton.disabled) return;
+    deleteSnapshot = [...selectedEntries.values()]; deleteForm.reset(); deleteEntries.replaceChildren();
+    for (const item of deleteSnapshot) {
+      const entry = document.createElement('li'); entry.textContent = `${item.name} / ${item.category.toUpperCase()} / ${item.status} / ${item.source}`; deleteEntries.append(entry);
+    }
+    updateSelection(); deleteDialog.showModal(); cancelDelete.focus();
+  });
+  deleteConfirmation.addEventListener('input', updateSelection);
+  cancelDelete.addEventListener('click', () => deleteDialog.close());
+  deleteDialog.addEventListener('cancel', event => { if (deleting) event.preventDefault(); });
+  deleteDialog.addEventListener('close', () => {
+    deleteSnapshot = []; deleteForm.reset(); deleteEntries.replaceChildren(); updateSelection();
+  });
+  deleteForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (confirmDelete.disabled || !deleteForm.reportValidity()) return;
+    const session = csrf;
+    const payload = { confirmation: 'DELETE', entries: deleteSnapshot.map(({ id, source, revision, status }) => ({ id, source, revision, status })) };
+    deleting = true; updateSelection();
+    let resultMessage; let failed = false;
+    try {
+      const response = await api('/api/admin/registrations/delete', { method: 'POST', body: JSON.stringify(payload) });
+      const result = await response.json(); resultMessage = `${result.deleted} registration${result.deleted === 1 ? '' : 's'} permanently deleted.`;
+    } catch (error) { resultMessage = `${error.message} Refresh and review the list before trying again.`; failed = true; }
+    finally {
+      if (csrf === session) {
+        deleting = false; deleteDialog.close(); selectedEntries.clear();
+        await load(); message(resultMessage, failed); document.getElementById('refresh').focus();
+      }
+    }
+  });
   async function load() {
     if (!csrf) return;
+    selectedEntries.clear();
+    if (!deleting) deleteDialog.close();
     currentRequest?.abort(); currentRequest = new AbortController();
     const current = ++sequence;
     workspace.setAttribute('aria-busy', 'true'); message('Loading registrations...');
+    updateSelection();
     try {
       const response = await api(`/api/admin/registrations?${parameters()}`, { signal: AbortSignal.any([currentRequest.signal, AbortSignal.timeout(15000)]) });
       const result = await response.json();
@@ -168,7 +260,7 @@
         items = []; rows.replaceChildren(); message(error.message, true);
         document.getElementById('differently-abled-count').textContent = '';
       }
-    } finally { if (current === sequence) workspace.removeAttribute('aria-busy'); }
+    } finally { if (current === sequence) { workspace.removeAttribute('aria-busy'); updateSelection(); } }
   }
   async function start(session) {
     csrf = session.csrf; idleSeconds = session.idle_seconds;

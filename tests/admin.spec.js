@@ -1,6 +1,77 @@
 import { test, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 
+for (const width of [390, 1440]) test(`admin selected deletion is confirmed, page-scoped and session-safe at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 1000 });
+  const session = { csrf: 'deletion-fixture-only', idle_seconds: 900 };
+  const unpaid = { id: '00000000-0000-4000-8000-000000000001', source: 'razorpay', name: '<img src=x onerror=alert(1)>', email: 'duplicate@example.com', phone: '+919000090000', category: '3k', shirt_size: '36', amount_paise: 25000, currency: 'INR', status: 'FAILED', revision: 1, created_at: '2026-12-18T00:00:00Z', can_delete: true };
+  const duplicate = { ...unpaid, id: '00000000-0000-4000-8000-000000000002', name: 'Duplicate entry' };
+  const paid = { ...unpaid, id: '00000000-0000-4000-8000-000000000003', name: 'Protected runner', status: 'CONFIRMED', bib: 'AK 260754', can_delete: false, deletion_blocked_reason: 'An issued registration number or BIB protects this entry.' };
+  let items = [unpaid, duplicate, paid]; let requests = 0; let reject = true; let expired = false;
+  await page.route('**/api/admin/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (expired) return route.fulfill({ status: 401, json: { detail: 'Administrator sign-in required.' } });
+    if (path.endsWith('/session')) return route.fulfill({ json: session });
+    if (path.endsWith('/delete')) {
+      requests++;
+      expect(route.request().method()).toBe('POST');
+      expect(route.request().headers()['x-admin-csrf']).toBe(session.csrf);
+      expect(route.request().postDataJSON()).toEqual({ confirmation: 'DELETE', entries: [unpaid, duplicate].map(({ id, source, revision, status }) => ({ id, source, revision, status })) });
+      if (reject) return route.fulfill({ status: 409, json: { detail: 'A selected registration changed. Nothing was deleted.' } });
+      items = [paid]; return route.fulfill({ json: { deleted: 2 } });
+    }
+    return route.fulfill({ json: { items, total: items.length, page: 1, page_size: 25 } });
+  });
+  await page.goto('/admin');
+  await expect(page.locator('#registration-rows tr')).toHaveCount(3);
+  await expect(page.locator('#delete-selected')).toBeDisabled();
+  await expect(page.locator('[data-delete-index="2"]')).toBeDisabled();
+  await page.locator('[data-delete-index="0"]').check();
+  await expect(page.locator('#select-page')).toHaveJSProperty('indeterminate', true);
+  await page.locator('#filters [name="status"]').selectOption('FAILED');
+  await expect(page.locator('#delete-selected')).toBeDisabled();
+  await page.locator('#select-page').check();
+  await expect(page.locator('#delete-selected')).toHaveText('Delete selected (2)');
+  await page.locator('#delete-selected').click();
+  await expect(page.locator('#delete-entries')).toContainText(unpaid.name);
+  await expect(page.locator('#delete-entries img')).toHaveCount(0);
+  await expect(page.locator('#confirm-delete')).toBeDisabled();
+  await page.locator('#cancel-delete').click();
+  expect(requests).toBe(0);
+  await page.locator('#delete-selected').click();
+  await page.locator('#delete-confirmation').fill('delete');
+  await expect(page.locator('#confirm-delete')).toBeDisabled();
+  await page.locator('#delete-confirmation').fill('DELETE');
+  await mkdir('artifacts/admin', { recursive: true });
+  await page.screenshot({ path: `artifacts/admin/delete-confirmation-${width}.png` });
+  expect(await page.locator('#delete-dialog').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.locator('#confirm-delete').click();
+  await expect(page.locator('#notice')).toContainText('Nothing was deleted');
+  await expect(page.locator('#delete-selected')).toBeDisabled();
+  await expect(page.locator('#registration-rows tr')).toHaveCount(3);
+  reject = false;
+  await page.locator('#select-page').check();
+  await page.locator('#delete-selected').click();
+  await page.locator('#delete-confirmation').fill('DELETE');
+  await page.locator('#confirm-delete').click();
+  await expect(page.locator('#notice')).toHaveText('2 registrations permanently deleted.');
+  await expect(page.locator('#registration-rows tr')).toHaveCount(1);
+  await expect(page.locator('#registration-rows')).toContainText('AK 260754');
+  expect(requests).toBe(2);
+  items = [unpaid, duplicate, paid];
+  await page.locator('#refresh').click();
+  await page.locator('#select-page').check();
+  await page.locator('#delete-selected').click();
+  await page.locator('#delete-confirmation').fill('DELETE');
+  expired = true;
+  await page.locator('#confirm-delete').click();
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#delete-dialog')).not.toBeVisible();
+  await expect(page.locator('#delete-entries')).toBeEmpty();
+  await expect(page.locator('#registration-rows')).toBeEmpty();
+  await expect(page.locator('#delete-confirmation')).toHaveValue('');
+});
+
 test('admin sign-in, filters, details and export keep participant data protected', async ({ page }) => {
   let signedIn = false;
   let exportHeaders;
@@ -150,7 +221,7 @@ test('admin records single and school cash entries and edits player details', as
   await page.locator('#close-cash').click();
   await expect(page.locator('#registration-rows')).toContainText('PAID BY CASH');
   await expect(page.locator('#differently-abled-count')).toContainText(': 1');
-  await expect(page.locator('#registration-rows tr').first().locator('td').nth(6)).toHaveText('AK 260001');
+  await expect(page.locator('#registration-rows tr').first().locator('td').nth(7)).toHaveText('AK 260001');
   await page.getByRole('button', { name: 'Details for Cash Runner', exact: true }).click();
   await expect(page.locator('#detail-values dt').filter({ hasText: /^Bib$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText('AK 260001');
   expect(await page.locator('#detail-values .printing-name').textContent()).toBe(player.tshirt_name);
@@ -167,7 +238,7 @@ test('admin records single and school cash entries and edits player details', as
   expect(records[0].is_differently_abled).toBe(false);
   await expect(page.locator('#registration-rows')).toContainText('AK 260001');
   await page.reload();
-  await expect(page.locator('#registration-rows tr').first().locator('td').nth(6)).toHaveText('AK 260001');
+  await expect(page.locator('#registration-rows tr').first().locator('td').nth(7)).toHaveText('AK 260001');
   await page.screenshot({ path: 'artifacts/admin/cash-bib-numbers.png', fullPage: true });
   await page.locator('#new-cash').click();
   await page.locator('#cash-form [name="group_name"]').fill('School Two');
@@ -184,7 +255,7 @@ test('admin records single and school cash entries and edits player details', as
   expect(requests[1].participants).toHaveLength(50);
   expect(requests[1].request_key).not.toBe(requests[0].request_key);
   await page.locator('#close-cash').click();
-  await expect(page.locator('#registration-rows tr').nth(1).locator('td').nth(6)).toHaveText('AK 260002');
+  await expect(page.locator('#registration-rows tr').nth(1).locator('td').nth(7)).toHaveText('AK 260002');
   signedIn = false;
   await page.locator('#refresh').click();
   await expect(page.locator('#login-view')).toBeVisible();
@@ -211,7 +282,7 @@ test('admin BIB fallback is limited to paid cash and preserves existing bibs', a
   await page.goto('/admin');
   await expect(page.locator('#registration-rows tr')).toHaveCount(cases.length);
   for (const [index, entry] of cases.entries()) {
-    await expect(page.locator('#registration-rows tr').nth(index).locator('td').nth(6)).toHaveText(entry.expected);
+    await expect(page.locator('#registration-rows tr').nth(index).locator('td').nth(7)).toHaveText(entry.expected);
     await page.getByRole('button', { name: `Details for Fixture ${index}`, exact: true }).click();
     await expect(page.locator('#detail-values dt').filter({ hasText: /^Bib$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText(entry.expected);
     await page.locator('#close-details').click();
@@ -335,9 +406,9 @@ for (const source of ['cash', 'razorpay']) {
     await page.locator('#edit-form button[type=submit]').click();
     await expect(page.locator('#edit-dialog')).not.toBeVisible();
     expect(requests).toHaveLength(1);
-    await expect(page.locator('#registration-rows tr').first().locator('td').nth(2)).toHaveText('7K');
-    await expect(page.locator('#registration-rows tr').first().locator('td').nth(4)).toContainText('300.00');
-    await expect(page.locator('#registration-rows tr').first().locator('td').nth(6)).toHaveText('AK 260101');
+    await expect(page.locator('#registration-rows tr').first().locator('td').nth(3)).toHaveText('7K');
+    await expect(page.locator('#registration-rows tr').first().locator('td').nth(5)).toContainText('300.00');
+    await expect(page.locator('#registration-rows tr').first().locator('td').nth(7)).toHaveText('AK 260101');
     if (source === 'cash') {
       const draft = new URL(await page.locator('#registration-rows .cash-whatsapp').getAttribute('href')).searchParams.get('text');
       expect(draft).toContain('300.00'); expect(draft).toContain('7K');

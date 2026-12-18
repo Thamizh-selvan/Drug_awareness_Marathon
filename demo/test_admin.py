@@ -12,8 +12,8 @@ from openpyxl import load_workbook
 from sqlalchemy import create_engine, insert, select, update
 
 from demo.admin import CashBatch, PASSWORD_HASHER, attempts, audit, cash_batches, sessions
-from demo.app import create_app
-from demo.razorpay_payments import entries, numbers, refunds
+from demo.app import create_app, payments as demo_payments, registrations as demo_entries
+from demo.razorpay_payments import bibs, entries, jobs, numbers, refunds
 from demo.test_razorpay import PARTICIPANT_RULES
 
 
@@ -127,6 +127,104 @@ def test_all_data_and_excel_are_protected_and_filtered(admin_site):
     assert sheet["H2"].value == 300
     assert sheet["O2"].value == 100
     workbook.close()
+
+
+def test_admin_delete_is_confirmed_authenticated_and_atomic(admin_site):
+    client, password, database = admin_site
+    identifier = str(uuid4())
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        connection.execute(insert(entries).values(id=identifier, owner_hash="delete-fixture", request_key=str(uuid4()), name="Unpaid duplicate", email="duplicate@example.com", phone="+919000090001", category="3k", shirt_size="36", amount_paise=25000, currency="INR", status="FAILED", created_at="2026-12-18T00:00:00+00:00"))
+    payload = {"confirmation": "DELETE", "entries": [{"id": identifier, "source": "razorpay", "revision": 1, "status": "FAILED"}]}
+    endpoint = "/api/admin/registrations/delete"
+    assert client.post(endpoint, json=payload).status_code == 401
+    session = client.post("/api/admin/login", json={"password": password}).json()
+    assert client.post(endpoint, json=payload).status_code == 403
+    client.headers["X-Admin-CSRF"] = session["csrf"]
+    assert client.post(endpoint, json=payload, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.post(endpoint, json={**payload, "confirmation": ""}).status_code == 422
+    listed = client.get("/api/admin/registrations").json()["items"][0]
+    assert listed["can_delete"] is True
+    missing = {**payload["entries"][0], "id": str(uuid4())}
+    assert client.post(endpoint, json={**payload, "entries": [*payload["entries"], missing]}).status_code == 409
+    assert client.get("/api/admin/registrations").json()["total"] == 1
+    response = client.post(endpoint, json=payload)
+    assert response.status_code == 200
+    assert response.json() == {"deleted": 1}
+    assert client.get("/api/admin/registrations").json()["total"] == 0
+    with engine.connect() as connection:
+        assert connection.execute(select(entries).where(entries.c.id == identifier)).first() is None
+        record = connection.execute(select(audit).where(audit.c.record_id == identifier)).mappings().one()
+        assert record["action"] == "registration_deleted"
+        assert "duplicate@example.com" not in record["fields"]
+    assert client.post(endpoint, json=payload).status_code == 409
+    engine.dispose()
+
+
+@pytest.mark.parametrize("protection", [
+    "CONFIRMED", "PAID_CASH", "REFUNDED", "PARTIALLY_REFUNDED", "CREATING_ORDER", "UNKNOWN",
+    "cash", "payment_id", "order_id", "bib_number", "upgrade_cash_paise", "receipt_reference",
+    "cash_batch_id", "number", "blank_number", "bib_history", "confirmation", "revision", "status",
+])
+def test_admin_delete_protects_history_and_stale_batches(admin_site, protection):
+    client, password, database = admin_site
+    session = client.post("/api/admin/login", json={"password": password}).json()
+    client.headers["X-Admin-CSRF"] = session["csrf"]
+    identifiers = [str(uuid4()), str(uuid4())]
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        for identifier in identifiers:
+            connection.execute(insert(entries).values(id=identifier, owner_hash="delete-fixture", request_key=str(uuid4()), name="Unpaid duplicate", email="duplicate@example.com", phone="+919000090001", category="3k", shirt_size="36", amount_paise=25000, currency="INR", status="FAILED", created_at="2026-12-18T00:00:00+00:00"))
+        if protection in {"number", "blank_number"}:
+            connection.execute(insert(numbers).values(registration_id=identifiers[1], code="AK 260754" if protection == "number" else None))
+        elif protection == "bib_history":
+            connection.execute(insert(bibs).values(registration_id=identifiers[1]))
+        elif protection == "confirmation":
+            connection.execute(insert(jobs).values(registration_id=identifiers[1]))
+        else:
+            changes = {
+                "cash": {"payment_method": "cash"}, "revision": {"revision": 2}, "status": {"status": "PENDING"},
+                "payment_id": {"payment_id": "pay_protected"}, "order_id": {"order_id": "order_protected"},
+                "bib_number": {"bib_number": 1}, "upgrade_cash_paise": {"upgrade_cash_paise": 5000},
+                "receipt_reference": {"receipt_reference": "receipt-protected"}, "cash_batch_id": {"cash_batch_id": "batch-protected"},
+            }.get(protection, {"status": protection})
+            connection.execute(update(entries).where(entries.c.id == identifiers[1]).values(**changes))
+    payload = {"confirmation": "DELETE", "entries": [{"id": identifier, "source": "razorpay", "revision": 1, "status": "FAILED"} for identifier in identifiers]}
+    current = next(row for row in client.get("/api/admin/registrations").json()["items"] if row["id"] == identifiers[1])
+    if protection not in {"revision", "status"}:
+        assert current["can_delete"] is False
+        assert current["deletion_blocked_reason"]
+        payload["entries"][1].update(source=current["source"], status=current["status"])
+    assert client.post("/api/admin/registrations/delete", json=payload).status_code == 409
+    with engine.connect() as connection:
+        assert len(connection.execute(select(entries)).all()) == 2
+        assert connection.execute(select(audit)).first() is None
+        if protection in {"number", "blank_number"}:
+            assert connection.execute(select(numbers)).first() is not None
+    engine.dispose()
+
+
+@pytest.mark.parametrize("outcome", ["pending", "failed", "cancelled", "success"])
+def test_admin_delete_simulator_and_batch_validation(admin_site, outcome):
+    client, password, database = admin_site
+    client.get("/api/demo/config")
+    saved = client.post("/api/demo/registrations", json={"name": "Simulator duplicate", "phone": "+919000090000", "category": "3k", "shirt_size": "28", "request_key": str(uuid4()), "demo_only": True}).json()
+    if outcome != "pending":
+        assert client.post(f"/api/demo/registrations/{saved['id']}/payment", json={"outcome": outcome}).status_code == 200
+    session = client.post("/api/admin/login", json={"password": password}).json()
+    client.headers["X-Admin-CSRF"] = session["csrf"]
+    item = {"id": saved["id"], "source": "simulator", "revision": 0, "status": outcome.upper()}
+    endpoint = "/api/admin/registrations/delete"
+    for selection in ([], [item, item], [item] * 101):
+        assert client.post(endpoint, json={"confirmation": "DELETE", "entries": selection}).status_code == 422
+    response = client.post(endpoint, json={"confirmation": "DELETE", "entries": [item]})
+    assert response.status_code == (409 if outcome == "success" else 200)
+    assert client.get("/api/admin/registrations").json()["total"] == (1 if outcome == "success" else 0)
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        assert (connection.execute(select(demo_entries).where(demo_entries.c.id == saved["id"])).first() is not None) == (outcome == "success")
+        assert (connection.execute(select(demo_payments).where(demo_payments.c.registration_id == saved["id"])).first() is not None) == (outcome == "success")
+    engine.dispose()
 
 
 @pytest.mark.parametrize("export_type", ["tshirts", "contacts"])
