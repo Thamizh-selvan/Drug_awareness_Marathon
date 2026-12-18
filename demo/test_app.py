@@ -172,6 +172,15 @@ class CheckoutTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 create_app(self.database)
 
+    def test_official_channels_are_prominent_and_current(self):
+        html = self.client.get("/").text
+        self.assertIn('aria-label="Official event channels"', html)
+        self.assertIn('href="https://www.instagram.com/ak_aura26/"', html)
+        self.assertIn('href="https://whatsapp.com/channel/0029VbEFGYQ1XqubJbDyAC21"', html)
+        self.assertIn("Instagram @ak_aura26", html)
+        self.assertNotIn("adhithakarikaln_aura", html)
+        self.assertLess(html.index('class="event-updates"'), html.index('<section id="lanes"'))
+
     def test_public_brand_config_and_validation(self):
         from backend.app.config.models import Contact, Organiser
         from pydantic import ValidationError
@@ -196,7 +205,7 @@ class CheckoutTests(unittest.TestCase):
 
     def test_confirmed_rules_and_prizes_are_public(self):
         rules = self.client.get("/terms").text
-        for expected in ("all ages", "under 15", "aged 15 and above", "over 60", "participants with disabilities", "two separate eligibility groups", "T-shirt colours", "6:00 AM IST", "Sundaram Hospital", "non-refundable", "duplicate or erroneous", "No cash amount", "no overall participant limit", "physical original or a digital copy", "Aadhaar", "WhatsApp"):
+        for expected in ("all ages", "under 15", "aged 15 and above", "over 60", "participants with disabilities", "two separate eligibility groups", "T-shirt colours", "6:00 AM IST", "Sundaram Hospital", "non-refundable", "duplicate or erroneous", "No cash amount", "Registration closing updates", "physical original or a digital copy", "Aadhaar", "WhatsApp"):
             self.assertIn(expected, rules)
         self.assertIn('data-start="2026-12-27T06:00:00+05:30"', rules)
         self.assertIn('"startDate": "2026-12-27T06:00:00+05:30"', rules)

@@ -49,14 +49,15 @@
     const mobile = viewportWidth <= 800;
     const trackWidth = viewportWidth * (mobile ? 0.66 : 0.62);
     const maxScroll = Math.max(1, document.documentElement.scrollHeight - viewportHeight);
-    const progress = Math.max(0, Math.min(1, scrollTop / maxScroll));
+    const finishScroll = Math.max(1, Math.min(maxScroll, markers.at(-1)?.scrollTop ?? maxScroll));
+    const progress = Math.max(0, Math.min(1, scrollTop / finishScroll));
     const selected = document.querySelector('input[name="category"]:checked');
     const laneIndex = (selected === document.querySelector('input[name="category"]') ? 0.5 : 1.5) + (mobile ? 0 : 1);
     const laneOffset = trackWidth * laneIndex / 6;
     const distances = markers.map((marker, index) => index === 0
       ? Math.min(marker.top + 370, viewportHeight * 0.65)
       : index === markers.length - 1
-        ? Math.min(document.documentElement.scrollHeight - 120, Math.max(marker.top + 100, maxScroll + viewportHeight * 0.62))
+        ? Math.min(document.documentElement.scrollHeight - 120, finishScroll + viewportHeight * 0.62)
         : marker.top + 100);
     const startDistance = distances[0] || 0;
     const finishDistance = distances.at(-1) || startDistance;
@@ -188,10 +189,15 @@
     density = Math.min(devicePixelRatio || 1, 2);
     canvas.width = Math.round(viewportWidth * density);
     canvas.height = Math.round(viewportHeight * density);
-    markers = links.map(link => ({
-      top: document.querySelector(link.getAttribute('href')).getBoundingClientRect().top + window.scrollY,
-      label: window.siteI18n.sourceText(link)
-    }));
+    markers = links.map(link => {
+      const target = document.querySelector(link.getAttribute('href'));
+      const top = target.getBoundingClientRect().top + window.scrollY;
+      return {
+        top,
+        scrollTop: Math.max(0, top - (parseFloat(getComputedStyle(target).scrollMarginTop) || 0)),
+        label: window.siteI18n.sourceText(link)
+      };
+    });
     schedule();
   }
 

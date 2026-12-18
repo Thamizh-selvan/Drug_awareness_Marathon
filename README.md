@@ -127,7 +127,7 @@ The v2 package at `inputs/inputs_1` had misleading filenames and no actual event
 | `favicon (1).ico` / `finisher-medal.jpg` | 180px / 32px logos |
 | `logo-512 (1).png` | ICO favicon |
 
-The builder validates GPX/GeoJSON coordinate agreement and loop closure, copies logo originals byte-for-byte, and generates responsive medal copies, the manifest and 1200x630 logo/title/medal social image:
+The builder validates GPX/GeoJSON coordinate agreement and loop closure, preserves the current canonical logo, and generates logo sizes, responsive medal copies, the manifest and 1200x630 logo/title/medal social image. To replace only branding, run `scripts/build-public-assets.py --brand-only --logo-source "path/to/logo.jpeg"` with the project Python interpreter. This leaves routes and medals unchanged. The canonical logo and generated sizes use the organiser-supplied gold association artwork from December 18, 2026:
 
 ```powershell
 & .venv/Scripts/python.exe scripts/build-public-assets.py
@@ -139,7 +139,7 @@ When the input package is absent, the builder can use the existing root routes a
 
 - Confirm Tamil event/association wording and logo alternatives.
 - Confirm Tamil medal wording, draft caption and eligibility. The supplied medal image says **2027**, while the configured event is in **2026**; the preview visibly discloses this mismatch.
-- Confirm Instagram: configured `adhithakarikaln_aura`; the poster spells `adhithakarikalan_aura`.
+- Official Instagram: `https://www.instagram.com/ak_aura26/`. Event announcements: `https://whatsapp.com/channel/0029VbEFGYQ1XqubJbDyAC21`. Both are highlighted in a gold announcement band with the existing mascot below the homepage header, and repeated in the contact section and footer. No static participant counter or automatic 1,500-entry cutoff is added.
 - Confirm school-ground venue coordinates and course start/finish locations with the organiser.
 - Confirm the association's legal name against Razorpay KYC before any real payment integration.
 - Supply the start time, registration dates, inclusions and approved legal policies; reconfirm category fees before opening real registration.

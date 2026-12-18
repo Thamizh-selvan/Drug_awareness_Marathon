@@ -50,7 +50,7 @@
     .inner { width: 74%; max-width: 1050px; margin: 0; padding: 64px 64px 64px 48px; }
     header .inner { padding-top: 18px; padding-bottom: 18px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
     .brand { max-width: 290px; display: flex; gap: 12px; align-items: center; font-weight: bold; line-height: 1.25; text-decoration: none; }
-    .association-logo { display: block; flex: 0 0 auto; object-fit: contain; border-radius: 50%; border: 3px solid white; background: white; }
+    .association-logo { display: block; flex: 0 0 auto; object-fit: contain; border-radius: 4px; border: 1px solid #a88b37; background: black; }
     .organiser-badge { display: flex; gap: 16px; align-items: center; max-width: 590px; margin-top: 28px; text-decoration: none; }
     .organiser-badge small, .organiser-badge strong { display: block; }
     .organiser-badge small { font-size: 12px; color: #d4e0da; }
@@ -76,6 +76,8 @@
     body[data-page="home"] #association, body[data-page="home"] #legal, body[data-page="home"] #volunteer { display: none; }
     .subpage .inner { width: 100%; max-width: 1180px; margin: auto; }
     #contact .inner { width: 95%; max-width: 1280px; }
+    body[data-page="home"] #contact .inner { width: calc(51vw - 80px); padding-right: 24px; overflow-wrap: anywhere; }
+    body[data-page="home"] #contact .contact-grid, body[data-page="home"] #contact .contact-extra { grid-template-columns: minmax(0, 1fr); }
     nav { display: flex; align-items: center; gap: 24px; }
     nav a { display: inline-flex; align-items: center; min-height: 44px; }
     .phase { margin: 0; padding: 8px 48px; font-size: 10px; color: #c1d4cc; }
@@ -85,6 +87,32 @@
     .hero .inner { padding-top: 32px; padding-bottom: 48px; }
     .hero h1 { color: var(--gold); }
     .hero .eyebrow { color: var(--gold); }
+    .event-updates { width: calc(51vw - 80px); background: var(--gold); color: var(--ink); border-top: 1px solid #ffe89b; border-bottom: 4px solid #102b23; }
+    #official-updates .inner { width: 100%; max-width: 1050px; padding: 18px 48px; display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 20px; align-items: center; }
+    .event-updates .updates-mascot { width: 72px; height: 90px; object-fit: contain; }
+    .event-updates .updates-title { margin: 0 0 2px; font-size: 20px; font-weight: bold; }
+    .event-updates .updates-copy { margin: 0 0 12px; font-size: 14px; }
+    .event-updates nav { flex-wrap: wrap; gap: 8px 12px; }
+    .event-updates a { gap: 8px; padding: 10px 14px; min-height: 44px; border: 1px solid #102b23; border-radius: 4px; background: #102b23; color: white; font-size: 15px; font-weight: bold; text-decoration: none; overflow-wrap: anywhere; }
+    .event-updates a:hover { text-decoration: underline; }
+    .event-updates a:focus-visible { outline-color: var(--ink); }
+    .event-updates a img { flex: 0 0 20px; filter: invert(1); }
+    .event-updates .channel-instagram { background: white; color: var(--ink); }
+    .event-updates .channel-instagram img { filter: none; }
+    @media (max-width: 1150px) {
+      #official-updates .inner { padding: 12px; display: block; }
+      .event-updates .updates-mascot { float: right; width: 28px; height: 35px; margin: 0 0 6px 8px; }
+      .event-updates .updates-title { font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
+      .event-updates .updates-copy { font-size: 12px; line-height: 1.5; }
+      .event-updates nav { display: grid; grid-template-columns: minmax(0, 1fr); clear: both; }
+      .event-updates a { width: 100%; padding: 8px; gap: 6px; font-size: 13px; line-height: 1.5; }
+    }
+    @media (max-width: 800px) {
+      .event-updates { width: calc(64vw - 16px); }
+      body[data-page="home"] #contact .inner { width: calc(64vw - 16px); padding-right: 12px; }
+      body[data-page="home"] #contact .contact-card { padding: 14px; }
+      html:lang(ta) body[data-page="home"] #contact h2 { font-size: 20px; }
+    }
     .tamil { font-family: "Noto Sans Tamil", "Nirmala UI", sans-serif; line-height: 1.7; }
     html:lang(ta) body, html:lang(ta) h1, html:lang(ta) h2, html:lang(ta) h3 { font-family: "Noto Sans Tamil", "Nirmala UI", sans-serif; line-height: 1.65; }
     html:lang(ta) h1 { font-size: 48px; }
@@ -96,6 +124,7 @@
     @media (max-width: 600px) {
       html:lang(ta) h1 { font-size: 30px; }
       html:lang(ta) h2 { font-size: 24px; }
+      html:lang(ta) .hero h1, .hero .hero-copy { max-width: calc(64vw - 36px); }
     }
     .hero .tamil { font-size: 17px; }
     .hero-copy { max-width: 780px; }
@@ -353,6 +382,17 @@
       <button class="language-button tamil" id="language-toggle" type="button" lang="ta" title="Switch event and organiser text to Tamil">தமிழ்</button>
     </div></header>
     <main id="main-content">
+      <section class="event-updates" id="official-updates" aria-label="Official event updates"><div class="inner">
+        <img class="updates-mascot" src="/mascot.svg" alt="" width="72" height="90">
+        <div>
+          <p class="updates-title">Official event updates</p>
+          <p class="updates-copy">Race-day news and registration updates.</p>
+          <nav aria-label="Official event channels">
+            <a href="{{ organiser.whatsapp_channel_url }}" target="_blank" rel="noopener noreferrer"><img src="https://unpkg.com/lucide-static@0.468.0/icons/message-circle.svg" alt="" width="20" height="20"><span>Join WhatsApp channel</span></a>
+            <a class="channel-instagram" href="{{ organiser.instagram_url }}" target="_blank" rel="noopener noreferrer"><img src="https://unpkg.com/lucide-static@0.468.0/icons/instagram.svg" alt="" width="20" height="20"><span>Follow {{ organiser.instagram_label }}</span></a>
+          </nav>
+        </div>
+      </div></section>
       <section class="hero" id="start"><div class="inner">
         <p class="eyebrow" data-copy="edition">{{ copy.edition }}</p>
         <h1 data-copy="name">{{ event.name_en }}</h1>
@@ -489,7 +529,7 @@
         <div class="section-heading"><h2>Contact the team</h2><span class="marker">CONTACT</span></div>
         <p data-org="name">{{ organiser.name_en }}</p>
         <div class="contact-grid">{% for contact in contacts %}<article class="contact-card"><h3>{{ contact.name_en }} <span class="tamil" lang="ta">{{ contact.name_ta }}</span></h3><p>{{ contact.display_phone }}</p><div class="contact-actions"><a href="tel:{{ contact.phone }}" aria-label="Call {{ contact.name_en }}">Call</a><a href="https://wa.me/{{ contact.phone[1:] }}?text={{ ('Hi, I have a question about ' ~ event.name_en)|urlencode }}" aria-label="WhatsApp {{ contact.name_en }}">WhatsApp</a></div></article>{% endfor %}</div>
-        <div class="contact-extra"><article class="contact-card"><h3>Instagram</h3><a href="{{ organiser.instagram_url }}" rel="noopener noreferrer">{{ organiser.instagram_label }}</a></article><article class="contact-card"><h3>Venue</h3><p>{{ event.venue }}</p><a href="https://www.openstreetmap.org/?mlat={{ event.venue_geo.lat }}&mlon={{ event.venue_geo.lng }}#map=17/{{ event.venue_geo.lat }}/{{ event.venue_geo.lng }}">View venue on OpenStreetMap</a></article></div>
+        <div class="contact-extra"><article class="contact-card"><h3>Official event channels</h3><div class="contact-actions"><a href="{{ organiser.instagram_url }}" target="_blank" rel="noopener noreferrer">Instagram {{ organiser.instagram_label }}</a><a href="{{ organiser.whatsapp_channel_url }}" target="_blank" rel="noopener noreferrer">WhatsApp channel</a></div></article><article class="contact-card"><h3>Venue</h3><p>{{ event.venue }}</p><a href="https://www.openstreetmap.org/?mlat={{ event.venue_geo.lat }}&mlon={{ event.venue_geo.lng }}#map=17/{{ event.venue_geo.lat }}/{{ event.venue_geo.lng }}">View venue on OpenStreetMap</a></article></div>
         {% if event.contact.email != 'TBD' %}<p><a href="mailto:{{ event.contact.email }}">Email {{ organiser.name_en }}: {{ event.contact.email }}</a></p>{% endif %}
         {% if event.contact.address != 'TBD' %}<p>{{ event.contact.address }}</p>{% endif %}
         <p class="demo-note">Organiser / merchant: {{ organiser.legal_name }}{% if not live_payments %}. Legal entity verification pending.{% endif %}</p>
@@ -516,7 +556,7 @@
     <footer><div class="inner">
       <div class="footer-brand"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="64px" width="64" height="64" loading="lazy" alt="{{ organiser.logo_alt_en }}"><p><strong data-org="name">{{ organiser.name_en }}</strong><br><span data-copy="name">{{ event.name_en }}</span></p></div>
       <div class="compact-contacts">{% for contact in contacts %}<a href="tel:{{ contact.phone }}">{{ contact.name_en }} · {{ contact.display_phone }}</a>{% endfor %}</div>
-      <p><a href="{{ organiser.instagram_url }}">{{ organiser.instagram_label }} · Instagram</a></p>
+      <p class="contact-actions"><a href="{{ organiser.instagram_url }}" target="_blank" rel="noopener noreferrer">{{ organiser.instagram_label }} · Instagram</a><a href="{{ organiser.whatsapp_channel_url }}" target="_blank" rel="noopener noreferrer">WhatsApp channel</a></p>
       <div class="footer-links"><a href="/about">About</a><a href="/contact">Contact</a><a href="/pricing">Pricing</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund">Cancellation / Refund</a></div>
       <p>© {{ event.date[:4] }} {{ organiser.name_en }}</p>
     </div></footer>

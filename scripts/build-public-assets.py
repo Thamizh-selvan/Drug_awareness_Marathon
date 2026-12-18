@@ -1,13 +1,18 @@
+import argparse
 import json
 from datetime import date
 from pathlib import Path
 import shutil
 import xml.etree.ElementTree as ET
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser()
+parser.add_argument("--logo-source", type=Path)
+parser.add_argument("--brand-only", action="store_true")
+arguments = parser.parse_args()
 PUBLIC = ROOT / "frontend/public"
 config = yaml.safe_load((ROOT / "backend/app/config/event.yaml").read_text(encoding="utf-8"))
 brand = PUBLIC / "brand"
@@ -26,14 +31,23 @@ sources = {
     "favicon.ico": "logo-512 (1).png",
 }
 if inputs.exists():
-    for target, source in sources.items():
-        shutil.copyfile(inputs / source, brand / target)
-    shutil.copyfile(inputs / "3k.gpx", medals / "finisher-medal.jpg")
-    shutil.copyfile(inputs / "7k (1).gpx", medals / "finisher-medal.webp")
+    if not (brand / "association-logo.png").exists() and not arguments.logo_source:
+        for target, source in sources.items():
+            shutil.copyfile(inputs / source, brand / target)
+    if not arguments.brand_only:
+        shutil.copyfile(inputs / "3k.gpx", medals / "finisher-medal.jpg")
+        shutil.copyfile(inputs / "7k (1).gpx", medals / "finisher-medal.webp")
+with Image.open(arguments.logo_source or brand / "association-logo.png") as source:
+    current_logo = ImageOps.exif_transpose(source).convert("RGB")
+current_logo = ImageOps.pad(current_logo, (max(current_logo.size),) * 2, color="black")
+current_logo.save(brand / "association-logo.png", optimize=True)
+for size in (32, 180, 192, 512):
+    current_logo.resize((size, size), Image.Resampling.LANCZOS).save(brand / f"logo-{size}.png", optimize=True)
+current_logo.save(brand / "favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
 namespace = "http://www.topografix.com/GPX/1/1"
 ET.register_namespace("", namespace)
 gpx_sources = {"3k": "README (1).md", "7k": "CLAUDE_CODE_PROMPT (1).md"}
-for category, route in config["routes"].items():
+for category, route in ({} if arguments.brand_only else config["routes"]).items():
     document = ET.parse(inputs / gpx_sources[category] if inputs.exists() else ROOT / f"{category}.gpx")
     document.getroot().set("creator", config["event"]["name_en"])
     document.find(f"{{{namespace}}}metadata/{{{namespace}}}name").text = f"{config['event']['name_en']} - {category.upper()}"
@@ -57,7 +71,7 @@ for category, route in config["routes"].items():
         (destination / f"{category}.geojson").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     document.write(ROOT / f"{category}.gpx", encoding="utf-8", xml_declaration=True)
     document.write(routes / f"{category}.gpx", encoding="utf-8", xml_declaration=True)
-for extension in ("jpg", "webp"):
+for extension in (() if arguments.brand_only else ("jpg", "webp")):
     with Image.open(medals / f"finisher-medal.{extension}") as image:
         for width in (480, 768):
             resized = image.resize((width, round(image.height * width / image.width)), Image.Resampling.LANCZOS)
@@ -75,7 +89,6 @@ logo = Image.open(brand / "association-logo.png").convert("RGBA")
 logo.thumbnail((260, 260), Image.Resampling.LANCZOS)
 canvas.paste(logo, (30, 175), logo)
 with Image.open(medals / "finisher-medal.jpg") as medal:
-    from PIL import ImageOps
     crop = ImageOps.fit(medal.convert("RGB"), (350, 574), centering=(0.5, 0.5))
     canvas.paste(crop, (850, 28))
 
@@ -102,4 +115,4 @@ draw.multiline_text((325, 160), "\n".join(lines), font=font(55), fill="#ffc20e",
 draw.text((325, 370), date.fromisoformat(config["event"]["date"]).strftime("%d %b %Y"), font=font(32), fill="white")
 draw.text((325, 425), config["event"]["tagline_en"], font=font(25), fill="white")
 canvas.save(brand / "og-image.png", optimize=True)
-print("Validated closed loops, recovered original assets, generated responsive medals and social image.")
+print("Generated logo sizes, favicon, manifest and social image." if arguments.brand_only else "Validated closed loops and generated brand, medal and social assets.")

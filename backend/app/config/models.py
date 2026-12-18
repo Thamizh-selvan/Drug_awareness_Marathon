@@ -29,6 +29,7 @@ class Organiser(BaseModel):
     logo_alt_ta: str
     instagram_label: str
     instagram_url: HttpUrl
+    whatsapp_channel_url: HttpUrl
 
 
 class Contact(BaseModel):

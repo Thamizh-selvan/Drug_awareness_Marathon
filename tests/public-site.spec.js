@@ -34,6 +34,48 @@ async function fillParticipantRules(page) {
   await acceptParticipantTerms(page);
 }
 
+test('Official channels and new branding are prominent across viewports and languages', async ({ page }) => {
+  test.setTimeout(90000);
+  await useLivePages(page);
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  for (const width of [360, 390, 800, 801, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const language of ['en', 'ta']) {
+      if (await page.locator('html').getAttribute('lang') !== language) await page.locator('#language-toggle').click();
+      const channels = page.locator('.event-updates');
+      await expect(channels).toBeInViewport();
+      await expect(channels).toHaveCSS('background-color', 'rgb(255, 194, 14)');
+      const bannerBounds = await channels.boundingBox();
+      expect(bannerBounds.height).toBeLessThan(width > 1150 ? 220 : 360);
+      expect(bannerBounds.x + bannerBounds.width).toBeLessThanOrEqual(width * (width <= 800 ? 0.64 : 0.51) - 8);
+      await expect(channels.locator('.updates-mascot')).toHaveJSProperty('complete', true);
+      expect(await channels.locator('.updates-mascot').evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+      await expect(channels.locator('a')).toHaveCount(2);
+      await expect(channels.locator('a').nth(0)).toHaveAttribute('href', 'https://whatsapp.com/channel/0029VbEFGYQ1XqubJbDyAC21');
+      await expect(channels.locator('a').nth(1)).toHaveAttribute('href', 'https://www.instagram.com/ak_aura26/');
+      for (const link of await channels.locator('a').all()) {
+        await expect(link).toHaveAttribute('target', '_blank');
+        await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      }
+      await expect(page.locator('.brand img')).toHaveJSProperty('complete', true);
+      expect(await page.locator('.brand img').evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(await channels.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      if (width <= 600) {
+        expect(await page.locator('.hero-copy').evaluate(element => element.getBoundingClientRect().right)).toBeLessThan(width * 0.64 - 8);
+      }
+      if (language === 'ta' && width <= 600) {
+        expect(await page.locator('.hero h1').evaluate(element => element.getBoundingClientRect().right)).toBeLessThan(width * 0.64 - 8);
+      }
+      await mkdir(`artifacts/channels/${width}`, { recursive: true });
+      await page.screenshot({ path: `artifacts/channels/${width}/${language}.png` });
+    }
+  }
+  expect(await page.locator('a[href*="adhithakarikaln_aura"]').count()).toBe(0);
+  await page.goto('/contact', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#contact a[href="https://whatsapp.com/channel/0029VbEFGYQ1XqubJbDyAC21"]')).toBeVisible();
+});
+
 test('Registration terms open in a compact dialog and require explicit acceptance', async ({ page }) => {
   await useLivePages(page);
   await page.goto('/', { waitUntil: 'domcontentloaded' });
@@ -147,9 +189,11 @@ test('Mascot starts on the stripe, runs forward and celebrates through the finis
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  for (const width of [360, 1440]) {
+  for (const [width, language] of [[360, 'en'], [360, 'ta'], [1440, 'en'], [1440, 'ta']]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/', { waitUntil: 'domcontentloaded' });
+    if (await page.locator('html').getAttribute('lang') !== language) await page.locator('#language-toggle').click();
+    await expect(page.locator('html')).toHaveAttribute('lang', language);
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     const canvas = page.locator('#course-scene');
     await expect(canvas).toHaveAttribute('data-mascot-loaded', 'true');
@@ -182,8 +226,13 @@ test('Mascot starts on the stripe, runs forward and celebrates through the finis
     await expect.poll(() => canvas.evaluate(element => Number(element.dataset.runnerWorld))).toBeGreaterThan(start.world + 100);
     await expect(canvas).toHaveAttribute('data-finish-reached', 'false');
     await page.screenshot({ path: `artifacts/usability/${width}/mascot-running.png` });
-    await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+    await page.locator('.track a[href="#contact"]').click();
     await expect(canvas).toHaveAttribute('data-finish-reached', 'true');
+    await expect(page.locator('#course-percent')).toHaveText('100%');
+    const contactBounds = await page.locator('#contact .inner').boundingBox();
+    expect(contactBounds.x + contactBounds.width).toBeLessThanOrEqual(width * (width <= 800 ? 0.64 : 0.51) - 8);
+    expect(await page.locator('#contact').evaluate(section => [...section.querySelectorAll('.contact-card')].every(card => card.scrollWidth <= card.clientWidth))).toBe(true);
+    await page.screenshot({ path: `artifacts/usability/${width}/mascot-finish-link-${language}.png` });
     await expect.poll(() => canvas.evaluate(element => Math.abs(Number(element.dataset.runnerWorld) - Number(element.dataset.finishLine)))).toBeLessThan(1);
     await expect(page.locator('#course-percent')).toHaveText('100%');
     await page.screenshot({ path: `artifacts/usability/${width}/mascot-finish.png` });
@@ -193,6 +242,9 @@ test('Mascot starts on the stripe, runs forward and celebrates through the finis
     expect(finish.horizontal).toBeLessThan(width);
     expect(finish.vertical).toBeGreaterThan(100);
     expect(finish.vertical).toBeLessThan(850);
+    await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+    await expect(canvas).toHaveAttribute('data-finish-reached', 'true');
+    await expect(page.locator('#course-percent')).toHaveText('100%');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(canvas).toHaveAttribute('data-runner-visible', 'false');
     await page.screenshot({ path: `artifacts/usability/${width}/track-reduced-motion.png` });
@@ -237,7 +289,7 @@ async function checkTamilPages(page) {
       await expect(page.locator('#route-points')).toContainText('குடிநீர் நிலையம்');
     }
     const untranslated = await page.evaluate(() => {
-      const ignored = /^(English|Razorpay|WhatsApp|Instagram|OpenStreetMap|Leaflet|A🔥K AURA|adhithakarikaln_aura|[1-7]K|AK 260000|runner@example\.com)$/;
+      const ignored = /^(English|Razorpay|WhatsApp|Instagram|OpenStreetMap|Leaflet|@?ak_aura26|[1-7]K|AK 260000|runner@example\.com)$/;
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       const missing = new Set();
       while (walker.nextNode()) {

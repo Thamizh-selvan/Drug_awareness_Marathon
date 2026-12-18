@@ -4,6 +4,16 @@ window.tamilEventCopy = Object.freeze({
 });
 
 window.tamilMessages = {
+  'Official event updates': 'அதிகாரப்பூர்வ நிகழ்வு அறிவிப்புகள்',
+  'Race-day news and registration updates.': 'ஓட்ட நாள் செய்திகள் மற்றும் பதிவு அறிவிப்புகள்.',
+  'Join WhatsApp channel': 'WhatsApp சேனலில் இணையுங்கள்',
+  'Follow @ak_aura26': '@ak_aura26-ஐப் பின்தொடருங்கள்',
+  'Official event channels': 'அதிகாரப்பூர்வ நிகழ்வுத் தொடர்புகள்',
+  'WhatsApp channel': 'WhatsApp சேனல்',
+  'Instagram @ak_aura26': 'Instagram-இல் @ak_aura26',
+  '@ak_aura26 on Instagram': 'Instagram-இல் @ak_aura26',
+  '@ak_aura26 · Instagram': '@ak_aura26 · Instagram பக்கம்',
+  'Registration closing updates will be announced through the official event channels.': 'பதிவு முடிவடைவது குறித்த அறிவிப்புகள் அதிகாரப்பூர்வ நிகழ்வுத் தொடர்புகள் மூலம் தெரிவிக்கப்படும்.',
   'I am differently abled and consent to sharing this for special-prize planning (optional).': 'நான் மாற்றுத்திறனாளி. சிறப்புப் பரிசுகளைத் திட்டமிட இந்தத் தகவலைப் பகிர ஒப்புக்கொள்கிறேன் (விருப்பத் தேர்வு).',
   'We store an optional differently-abled self-declaration for special-prize planning. Authorised organisers can view and export it. No medical details are requested. Contact the organisers to correct or remove this response.': 'சிறப்புப் பரிசுகளைத் திட்டமிட, விருப்பத்துடன் தெரிவிக்கப்படும் மாற்றுத்திறனாளி சுய அறிவிப்பைச் சேமிக்கிறோம். அங்கீகரிக்கப்பட்ட ஏற்பாட்டாளர்கள் இதைப் பார்க்கவும் ஏற்றுமதி செய்யவும் முடியும். மருத்துவ விவரங்கள் கேட்கப்படுவதில்லை. இந்தப் பதிலைத் திருத்த அல்லது நீக்க ஏற்பாட்டாளர்களைத் தொடர்புகொள்ளவும்.',
   'Rules & Regulations': 'விதிமுறைகள் மற்றும் நெறிமுறைகள்',
@@ -127,7 +137,7 @@ Object.assign(window.tamilMessages, {
   'Special recognition gifts for participants over 60 and for participants with disabilities, regardless of finishing position. T-shirt colours will identify age groups.': '60 வயதுக்கு மேற்பட்டவர்களுக்கும் மாற்றுத்திறனாளிப் பங்கேற்பாளர்களுக்கும், முடித்த இடத்தைப் பொருட்படுத்தாமல் சிறப்பு அன்பளிப்புகள் வழங்கப்படும். வயதுப் பிரிவுகளை டி-சர்ட் நிறங்கள் அடையாளப்படுத்தும்.',
   'Aadhaar original or digital copy must be presented privately to organizers for prize verification. Do not upload Aadhaar to this website.': 'பரிசுச் சரிபார்ப்பிற்காக ஆதார் அசல் அல்லது மின்னணு நகலை ஏற்பாட்டாளர்களிடம் தனிப்பட்ட முறையில் காட்ட வேண்டும். இந்த இணையதளத்தில் ஆதாரைப் பதிவேற்ற வேண்டாம்.',
   '3K is open to participants of all ages. Competitive prizes in 3K are reserved for runners under 15 (U-15). Participants aged 15 or above may join the 3K course but are not eligible for its competitive prizes.': '3K பிரிவில் அனைத்து வயதினரும் பங்கேற்கலாம். 3K போட்டிப் பரிசுகள் 15 வயதுக்குக் குறைவானவர்களுக்கு (U-15) மட்டுமே. 15 வயது அல்லது அதற்கு மேற்பட்டவர்கள் 3K பாதையில் பங்கேற்கலாம்; ஆனால் அதன் போட்டிப் பரிசுகளுக்குத் தகுதி இல்லை.',
-  '7K is open to participants aged 15 and above. All ages are measured on race day. Participants under 18 require parent or guardian consent. There is no overall participant limit. Registration opening and closing dates will be announced.': '7K பிரிவில் 15 வயது மற்றும் அதற்கு மேற்பட்டவர்கள் பங்கேற்கலாம். வயது ஓட்ட நாளின் அடிப்படையில் கணக்கிடப்படும். 18 வயதுக்குக் குறைவானவர்களுக்குப் பெற்றோர் அல்லது பாதுகாவலர் ஒப்புதல் அவசியம். மொத்தப் பங்கேற்பாளர் எண்ணிக்கைக்கு வரம்பில்லை. பதிவு தொடங்கும் மற்றும் முடியும் தேதிகள் பின்னர் அறிவிக்கப்படும்.',
+  '7K is open to participants aged 15 and above. All ages are measured on race day. Participants under 18 require parent or guardian consent. Registration closing updates will be announced through the official event channels.': '7K பிரிவில் 15 வயது மற்றும் அதற்கு மேற்பட்டவர்கள் பங்கேற்கலாம். வயது ஓட்ட நாளின் அடிப்படையில் கணக்கிடப்படும். 18 வயதுக்குக் குறைவானவர்களுக்குப் பெற்றோர் அல்லது பாதுகாவலர் ஒப்புதல் அவசியம். பதிவு முடிவடைவது குறித்த அறிவிப்புகள் அதிகாரப்பூர்வ நிகழ்வுத் தொடர்புகள் மூலம் தெரிவிக்கப்படும்.',
   "Enter the T-shirt printing name separately from the participant's full name. It will be used exactly as entered, including spelling and capitalization. Check the printing name and size before submitting.": 'பங்கேற்பாளரின் முழுப் பெயரிலிருந்து தனியாக, டி-சர்ட்டில் அச்சிட வேண்டிய பெயரை உள்ளிடவும். எழுத்துகள், பெரிய மற்றும் சிறிய எழுத்துகள் உட்பட உள்ளிட்டபடியே அச்சிடப்படும். சமர்ப்பிக்கும் முன் அச்சிடும் பெயரையும் அளவையும் சரிபார்க்கவும்.',
   "Different T-shirt colours will identify age groups on race day. Please follow the organizers' colour allocation for your age group.": 'ஓட்ட நாளில் வெவ்வேறு டி-சர்ட் நிறங்கள் வயதுப் பிரிவுகளை அடையாளப்படுத்தும். உங்கள் வயதுப் பிரிவிற்கு ஏற்பாட்டாளர்கள் ஒதுக்கும் நிறத்தைப் பின்பற்றவும்.',
   'Prizes and Aadhaar verification': 'பரிசுகள் மற்றும் ஆதார் சரிபார்ப்பு',
