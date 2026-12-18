@@ -17,8 +17,8 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from demo.admin import PASSWORD_HASHER
 from demo.app import create_app
-from demo.database import database_engine, padded_number
-from demo.razorpay_payments import entries, numbers
+from demo.database import database_engine, padded_number, serialize_writes
+from demo.razorpay_payments import allocate_number, entries, numbers
 from demo.test_admin import cash_payload
 from demo.test_razorpay import deliver, payment_event, register
 
@@ -189,13 +189,53 @@ def test_postgres_concurrency_and_large_number_format(postgres_site):
     assert client.delete("/api/demo/registrations").status_code == 204
 
 
+def test_postgres_gap_recovery_survives_sequence_jumps_rollback_and_concurrency(postgres_site):
+    _, _, _, engine = postgres_site
+    original = [
+        {"id": number, "registration_id": f"existing-{number}", "code": f"AK 26{number:04d}"}
+        for number in range(1, 824) if number not in {9, 23, 139, 700}
+    ] + [
+        {"id": 824, "registration_id": "before-crash", "code": "AK 260824"},
+        {"id": 856, "registration_id": "after-crash", "code": "AK 260856"},
+        {"id": 1500, "registration_id": "legacy-code", "code": "AK260825"},
+        {"id": 827, "registration_id": "legacy-blank", "code": None},
+    ]
+    with engine.begin() as connection:
+        serialize_writes(connection)
+        connection.execute(insert(numbers), original)
+        connection.exec_driver_sql("SELECT setval(pg_get_serial_sequence('participant_numbers', 'id'), 2000, true)")
+    with engine.connect() as connection:
+        serialize_writes(connection)
+        assert allocate_number(connection, "rolled-back") == "AK 260700"
+        connection.rollback()
+
+    def allocate(identifier):
+        with engine.begin() as connection:
+            serialize_writes(connection)
+            code = allocate_number(connection, identifier)
+            assert allocate_number(connection, identifier) == code
+            return code
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        codes = list(pool.map(allocate, [str(uuid4()) for _ in range(4)]))
+    assert set(codes) == {"AK 260700", "AK 260826", "AK 260828", "AK 260829"}
+    with engine.connect() as connection:
+        assert list(connection.execute(select(numbers).where(numbers.c.id <= 2000).order_by(numbers.c.id)).mappings()) == sorted(original, key=lambda row: row["id"])
+        assert len(connection.execute(select(numbers).where(numbers.c.id > 2000)).all()) == 4
+
+
 @pytest.mark.parametrize("previous_number", [0, 8, 22, 138])
 def test_postgres_admin_and_online_share_one_sequence_and_reject_duplicates(postgres_site, previous_number):
     from sqlalchemy.exc import IntegrityError
 
     client, _, secret, engine = postgres_site
+    original = [
+        {"id": number, "registration_id": str(uuid4()), "code": f"AK 26{number:04d}"}
+        for number in range(1, previous_number + 1) if number not in {9, 23, 139}
+    ]
     if previous_number:
         with engine.begin() as connection:
+            connection.execute(insert(numbers), original)
             connection.exec_driver_sql("SELECT setval(pg_get_serial_sequence('participant_numbers', 'id'), %s, true)", (previous_number,))
     payload = cash_payload()
     order, online_payload = register(client)
@@ -218,7 +258,7 @@ def test_postgres_admin_and_online_share_one_sequence_and_reject_duplicates(post
             with engine.begin() as connection:
                 connection.execute(insert(numbers).values(registration_id=str(uuid4()), code=duplicate))
     with engine.connect() as connection:
-        assert len(connection.execute(select(numbers)).all()) == 2
+        assert len(connection.execute(select(numbers)).all()) == 2 + len(original)
 
 
 def test_sqlite_copy_preserves_data_sequences_and_rejects_overwrite(postgres_site, tmp_path):

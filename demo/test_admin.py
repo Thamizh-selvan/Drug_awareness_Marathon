@@ -606,9 +606,10 @@ def test_number_allocation_skips_legacy_collisions_and_database_rejects_duplicat
     with engine.begin() as connection:
         serialize_writes(connection)
         connection.execute(insert(numbers).values(registration_id=str(uuid4()), code="AK260002"))
-        assert allocate_number(connection, identifier) == "AK 260003"
-        assert allocate_number(connection, identifier) == "AK 260003"
-    for duplicate in ("AK 260003", "AK260003"):
+        assert allocate_number(connection, identifier) == "AK 260001"
+        assert allocate_number(connection, identifier) == "AK 260001"
+        assert allocate_number(connection, str(uuid4())) == "AK 260003"
+    for duplicate in ("AK 260001", "AK260001"):
         with pytest.raises(IntegrityError):
             with engine.begin() as connection:
                 connection.execute(insert(numbers).values(registration_id=str(uuid4()), code=duplicate))
@@ -625,11 +626,14 @@ def test_number_allocation_skips_reserved_numbers(admin_site, reserved):
     identifier = str(uuid4())
     with engine.begin() as connection:
         serialize_writes(connection)
-        connection.execute(insert(numbers).values(id=reserved - 1, registration_id=str(uuid4()), code=f"AK 26{reserved - 1:04d}"))
+        connection.execute(insert(numbers), [
+            {"id": number, "registration_id": str(uuid4()), "code": f"AK 26{number:04d}"}
+            for number in range(1, reserved) if number not in {9, 23, 139}
+        ])
         expected = f"AK 26{reserved + 1:04d}"
         assert allocate_number(connection, identifier) == expected
         assert allocate_number(connection, identifier) == expected
-        assert connection.scalar(select(numbers.c.id).where(numbers.c.id == reserved)) is None
+        assert connection.scalar(select(numbers.c.id).where(numbers.c.code.in_([f"AK 26{reserved:04d}", f"AK26{reserved:04d}"]))) is None
         assert allocate_number(connection, str(uuid4())) == f"AK 26{reserved + 2:04d}"
     engine.dispose()
 

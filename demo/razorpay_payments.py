@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 from fastapi import BackgroundTasks, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 import razorpay
-from sqlalchemy import Boolean, Column, Index, Integer, LargeBinary, MetaData, String, Table, UniqueConstraint, delete, func, insert, select, update
+from sqlalchemy import Boolean, Column, Index, Integer, LargeBinary, MetaData, String, Table, UniqueConstraint, func, insert, select, update
 
 from demo.confirmations import confirmation_pdf, confirmation_email, send_email
 from demo.database import serialize_writes
@@ -35,13 +35,16 @@ def allocate_number(connection, identifier, *, legacy=False):
         if not existing["code"]:
             connection.execute(update(numbers).where(numbers.c.id == existing["id"]).values(code=code))
         return code
-    while True:
-        number = connection.execute(insert(numbers).values(registration_id=identifier)).inserted_primary_key[0]
-        code = f"AK26{number:04d}" if legacy else f"AK 26{number:04d}"
-        if (legacy or number not in RESERVED_REGISTRATION_NUMBERS) and not connection.scalar(select(numbers.c.id).where(func.replace(numbers.c.code, " ", "") == code.replace(" ", ""))):
-            connection.execute(update(numbers).where(numbers.c.id == number).values(code=code))
-            return code
-        connection.execute(delete(numbers).where(numbers.c.id == number))
+    issued_codes = {
+        (row.code or f"AK26{row.id:04d}").replace(" ", "")
+        for row in connection.execute(select(numbers.c.id, numbers.c.code))
+    }
+    number = 1
+    while number in RESERVED_REGISTRATION_NUMBERS or f"AK26{number:04d}" in issued_codes:
+        number += 1
+    code = f"AK26{number:04d}" if legacy else f"AK 26{number:04d}"
+    connection.execute(insert(numbers).values(registration_id=identifier, code=code))
+    return code
 
 
 entries = Table(

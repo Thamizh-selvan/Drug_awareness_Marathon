@@ -10,13 +10,47 @@ from fastapi.testclient import TestClient
 import pypdfium2
 import pytest
 import razorpay
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, func, insert, select
 
 from demo.app import create_app
-from demo.razorpay_payments import bibs, entries
+from demo.database import serialize_writes
+from demo.razorpay_payments import allocate_number, bibs, entries, numbers
 
 ADDRESS = {"area_name": "Kalpaganur", "post": "Kalpaganur", "taluk": "Attur", "district": "Salem", "pincode": "636109"}
 PARTICIPANT_RULES = {"tshirt_name": "  Runner  Name  ", "date_of_birth": "2000-01-01", "prize_division": "girls", "rules_acknowledged": True, "no_refund_acknowledged": True, "instagram_confirmed": True, "whatsapp_confirmed": True, "guardian_consent": False}
+
+
+def test_registration_number_gap_recovery_preserves_issued_codes(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'number-recovery.sqlite3'}")
+    numbers.create(engine)
+    with engine.begin() as connection:
+        connection.execute(insert(numbers), [
+            {"id": number, "registration_id": f"existing-{number}", "code": f"AK 26{number:04d}"}
+            for number in range(1, 824) if number not in {9, 23, 139, 700}
+        ] + [
+            {"id": 824, "registration_id": "before-crash", "code": "AK 260824"},
+            {"id": 856, "registration_id": "after-crash", "code": "AK 260856"},
+            {"id": 1500, "registration_id": "legacy-code", "code": "AK260825"},
+            {"id": 827, "registration_id": "legacy-blank", "code": None},
+        ])
+    with engine.connect() as connection:
+        serialize_writes(connection)
+        assert allocate_number(connection, "rolled-back") == "AK 260700"
+        connection.rollback()
+    with engine.begin() as connection:
+        serialize_writes(connection)
+        assert allocate_number(connection, "new-paid") == "AK 260700"
+        assert allocate_number(connection, "new-paid") == "AK 260700"
+        assert allocate_number(connection, "next-paid") == "AK 260826"
+        assert allocate_number(connection, "third-paid") == "AK 260828"
+        assert allocate_number(connection, "after-crash") == "AK 260856"
+        assert allocate_number(connection, "legacy-code") == "AK260825"
+        assert connection.scalar(select(numbers.c.code).where(numbers.c.registration_id == "before-crash")) == "AK 260824"
+        assert connection.scalar(select(numbers.c.code).where(numbers.c.registration_id == "legacy-blank")) is None
+        assert connection.scalar(select(numbers.c.id).where(numbers.c.registration_id == "new-paid")) > 1500
+        expected = [f"AK 26{number:04d}" for number in range(829, 859) if number != 856]
+        assert [allocate_number(connection, str(uuid4())) for _ in expected] == expected
+    engine.dispose()
 
 
 def test_participant_rules_preserve_printing_name_and_require_acknowledgements():
@@ -344,7 +378,7 @@ def test_existing_numbers_survive_restart_and_payment(payment_site, code, state)
     capture = payment_event(new_order)
     capture["payload"]["payment"]["entity"]["id"] = "pay_new_fixture"
     assert deliver(client, secret, capture).json()["outcome"] == "confirmed"
-    assert client.get(f"/api/registrations/{new_order['id']}").json()["registration_number"] == f"AK 26{old_number + 1:04d}"
+    assert client.get(f"/api/registrations/{new_order['id']}").json()["registration_number"] == "AK 260001"
     with engine.connect() as connection:
         assert connection.scalar(select(func.count()).select_from(numbers)) == 2
     engine.dispose()
