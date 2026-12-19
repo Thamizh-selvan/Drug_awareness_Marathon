@@ -4,6 +4,13 @@ window.tamilEventCopy = Object.freeze({
 });
 
 window.tamilMessages = {
+  'Registration announcement': 'பதிவு அறிவிப்பு',
+  'Registration closes Monday, 21 December 2026 at 7:22 PM IST.': 'திங்கட்கிழமை, 21 டிசம்பர் 2026 அன்று மாலை 7:22 மணிக்கு (இந்திய நேரம்) பதிவு முடிவடைகிறது.',
+  'Join our WhatsApp channel for event updates.': 'நிகழ்வு அறிவிப்புகளுக்கு எங்கள் WhatsApp சேனலில் இணையுங்கள்.',
+  'Registration closed': 'பதிவு முடிவடைந்தது',
+  'Registration is closed. Please contact the organisers directly.': 'பதிவு முடிவடைந்தது. ஏற்பாட்டாளர்களை நேரடியாகத் தொடர்புகொள்ளவும்.',
+  'Pause announcement': 'அறிவிப்பை இடைநிறுத்து',
+  'Resume announcement': 'அறிவிப்பைத் தொடரவும்',
   'Official event updates': 'அதிகாரப்பூர்வ நிகழ்வு அறிவிப்புகள்',
   'Race-day news and registration updates.': 'ஓட்ட நாள் செய்திகள் மற்றும் பதிவு அறிவிப்புகள்.',
   'Join WhatsApp channel': 'WhatsApp சேனலில் இணையுங்கள்',

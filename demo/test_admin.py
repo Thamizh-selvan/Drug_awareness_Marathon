@@ -1,4 +1,5 @@
 from io import BytesIO
+from datetime import datetime, timezone
 import hashlib
 import json
 from secrets import token_urlsafe
@@ -25,6 +26,18 @@ def admin_site(tmp_path):
     with patch.dict("os.environ", environment):
         with TestClient(create_app(database), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as client:
             yield client, password, database
+
+
+def test_admin_cash_registration_remains_open_after_public_cutoff(admin_site):
+    client, password, _ = admin_site
+    with patch("demo.razorpay_payments.datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2026, 12, 22, tzinfo=timezone.utc)
+        assert client.get("/api/payments/config").json()["registration_open"] is False
+        session = client.post("/api/admin/login", json={"password": password}).json()
+        client.headers["X-Admin-CSRF"] = session["csrf"]
+        response = client.post("/api/admin/cash-registrations", json=cash_payload())
+        assert response.status_code == 201
+        assert response.json()["participants"][0]["registration_number"]
 
 
 def test_admin_session_requires_password_and_csrf(admin_site):

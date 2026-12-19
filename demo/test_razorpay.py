@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from secrets import token_hex
 from unittest.mock import Mock, patch
@@ -102,7 +103,8 @@ def payment_site(tmp_path, request):
     database = tmp_path / "payments.sqlite3"
     with patch.dict("os.environ", {"RAZORPAY_MODE": mode, "RAZORPAY_LIVE_ENABLED": "true", "RAZORPAY_KEY_ID": key_id, "RAZORPAY_KEY_SECRET": key_secret, "RAZORPAY_WEBHOOK_SECRET": secret, "RAZORPAY_TEST_AMOUNT_PAISE": "25000", "SMTP_HOST": "", "SMTP_FROM": ""}), patch("demo.razorpay_payments.razorpay.Client", return_value=gateway):
         app = create_app(database)
-        with TestClient(app, headers={"X-Demo-Request": "1"}) as client:
+        with patch("demo.razorpay_payments.datetime", wraps=datetime) as clock, TestClient(app, headers={"X-Demo-Request": "1"}) as client:
+            clock.now.return_value = datetime(2026, 12, 19, tzinfo=timezone.utc)
             client.get("/api/demo/config")
             yield client, gateway, secret, key_secret, database
 
@@ -124,6 +126,40 @@ def deliver(client, secret, event, identifier=None):
     raw = json.dumps(event, ensure_ascii=False, indent=2).encode()
     signature = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
     return client.post("/api/webhooks/razorpay", content=raw, headers={"X-Razorpay-Event-Id": identifier or "evt_" + token_hex(8), "X-Razorpay-Signature": signature, "Content-Type": "application/json"})
+
+
+@pytest.mark.parametrize("payment_site", ["live"], indirect=True)
+def test_registration_cutoff_preserves_existing_payment_confirmation(payment_site):
+    client, gateway, secret, _, database = payment_site
+    with patch("demo.razorpay_payments.datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2026, 12, 21, 13, 51, 59, tzinfo=timezone.utc)
+        assert client.get("/api/payments/config").json()["registration_open"] is True
+        order, payload = register(client)
+        clock.now.return_value = datetime(2026, 12, 21, 13, 52, tzinfo=timezone.utc)
+        settings = client.get("/api/payments/config").json()
+        assert settings["registration_open"] is False
+        assert settings["closes_at"] == "2026-12-21T19:22:00+05:30"
+        closed_page = client.get("/")
+        assert closed_page.status_code == 200
+        assert 'id="test-registration" data-registration-open hidden' in closed_page.text
+        assert 'id="registration-closed" data-registration-closed  role="status"' in closed_page.text
+        for method, path, submitted in [
+            (client.post, "/api/registrations", {**payload, "request_key": str(uuid4())}),
+            (client.post, "/api/registrations", payload),
+            (client.patch, f"/api/registrations/{order['id']}", payload),
+        ]:
+            response = method(path, json=submitted)
+            assert response.status_code == 403
+            assert response.json()["detail"]["code"] == "registration_closed"
+            assert len(response.json()["detail"]["contacts"]) == 3
+        assert gateway.order.create.call_count == 1
+        assert deliver(client, secret, payment_event(order)).status_code == 200
+        assert client.get(f"/api/registrations/{order['id']}").json()["status"] == "CONFIRMED"
+        assert client.get(f"/api/registrations/{order['id']}/bib.pdf").status_code == 200
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(entries)) == 1
+    engine.dispose()
 
 
 @pytest.mark.parametrize("payment_site", ["live"], indirect=True)

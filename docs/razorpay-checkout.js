@@ -19,6 +19,50 @@
   let ready = false;
   let statusRequest = 0;
   let paymentConfig;
+  let closingTimer;
+  let remainingAtSync = Infinity;
+  let syncedAt = performance.now();
+  let registrationClosed = !document.getElementById('registration-closed').hidden;
+  function closeRegistration() {
+    registrationClosed = true;
+    ready = false;
+    submit.disabled = true;
+    status.hidden = !registrationId;
+    if (terms.open) terms.close();
+    document.querySelectorAll('[data-registration-open]').forEach(element => { element.hidden = true; });
+    document.querySelectorAll('[data-registration-closed]').forEach(element => { element.hidden = false; });
+  }
+  function checkDeadline() {
+    clearTimeout(closingTimer);
+    const remaining = remainingAtSync - (performance.now() - syncedAt);
+    if (registrationClosed || remaining <= 0) closeRegistration();
+    else if (Number.isFinite(remaining)) closingTimer = setTimeout(checkDeadline, Math.min(remaining, 2147483647));
+    return registrationClosed;
+  }
+  function applyAvailability(config) {
+    if (config.closes_at && config.server_now) {
+      remainingAtSync = Date.parse(config.closes_at) - Date.parse(config.server_now);
+      syncedAt = performance.now();
+    }
+    if (config.registration_open === false) registrationClosed = true;
+    checkDeadline();
+  }
+  const ticker = document.getElementById('registration-ticker');
+  const tickerToggle = document.getElementById('ticker-toggle');
+  tickerToggle.addEventListener('click', () => {
+    const paused = ticker.dataset.paused !== 'true';
+    ticker.dataset.paused = String(paused);
+    tickerToggle.setAttribute('aria-pressed', String(paused));
+    const label = window.siteI18n.t(paused ? 'Resume announcement' : 'Pause announcement');
+    tickerToggle.setAttribute('aria-label', label);
+    tickerToggle.title = label;
+    tickerToggle.querySelector('img').src = `https://unpkg.com/lucide-static@0.468.0/icons/${paused ? 'play' : 'pause'}.svg`;
+  });
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) return;
+    checkDeadline();
+    try { applyAvailability(await api('/api/payments/config')); } catch {}
+  });
   const runningQuotes = [
     'Your next step is your next victory.',
     'Run with purpose. Finish with pride.',
@@ -172,6 +216,7 @@
   }
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (checkDeadline()) return;
     if (!ready || !form.reportValidity()) return;
     if (terms.open) terms.close();
     submit.disabled = true; confirmation.hidden = true;
@@ -225,11 +270,15 @@
       });
       checkout.on('payment.failed', () => { status.textContent = livePage ? 'Payment failed. No bib is issued until payment is confirmed.' : 'Test payment failed. No bib is issued until a payment is captured.'; });
       checkout.open(); refresh.hidden = false;
-    } catch (error) { status.textContent = error.message; }
+    } catch (error) {
+      if (error.code === 'registration_closed') closeRegistration();
+      status.textContent = error.message;
+    }
     finally { submit.disabled = !ready; document.getElementById('test-new').disabled = false; }
   });
   refresh.addEventListener('click', () => { attempts = 0; checkStatus(); });
   document.getElementById('test-new').addEventListener('click', () => {
+    if (checkDeadline()) return;
     clearTimeout(timer); registrationId = null; requestKey = crypto.randomUUID();
     statusRequest++;
     localStorage.removeItem(`${storagePrefix}-registration-id`); localStorage.removeItem(`${storagePrefix}-request-key`);
@@ -244,10 +293,12 @@
       await api('/api/demo/config');
       const config = await api('/api/payments/config');
       if ((config.test_only === false) !== livePage) throw new Error('Payment mode changed. Reload this page.');
-      ready = config.enabled; submit.disabled = !ready;
+      applyAvailability(config);
+      ready = config.enabled && !registrationClosed; submit.disabled = !ready;
       paymentConfig = config;
       updateAmount();
       status.textContent = livePage ? (ready ? 'Registration payment through Razorpay.' : 'Online registration is currently unavailable.') : (ready ? 'Razorpay TEST mode. No real payment or valid race entry.' : 'Razorpay test checkout is awaiting configuration.');
+      if (registrationClosed) status.textContent = 'Registration is closed. Please contact the organisers directly.';
       if (registrationId) await checkStatus();
     } catch { ready = false; submit.disabled = true; status.textContent = livePage ? 'Checkout is unavailable. Reload this page or retry later.' : 'Test checkout is unavailable. Please retry later.'; }
   }

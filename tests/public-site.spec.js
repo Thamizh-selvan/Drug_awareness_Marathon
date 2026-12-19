@@ -7,11 +7,14 @@ async function useLivePages(page) {
   if (!livePages) livePages = JSON.parse(execFileSync(process.platform === 'win32' ? '.venv/Scripts/python.exe' : 'python', ['-c', `
 import json
 from pathlib import Path
+from datetime import datetime, timezone
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 from demo.app import create_app
 with TemporaryDirectory() as folder:
-    with TestClient(create_app(Path(folder) / 'live-preview.sqlite3')) as client:
+    with patch('demo.razorpay_payments.datetime', wraps=datetime) as clock, TestClient(create_app(Path(folder) / 'live-preview.sqlite3')) as client:
+        clock.now.return_value = datetime(2026, 12, 19, tzinfo=timezone.utc)
         print(json.dumps({path: client.get(path).text for path in ['/', '/about', '/contact', '/terms', '/privacy', '/refund', '/pricing', '/volunteer']}))
 `], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, env: { ...process.env, RAZORPAY_MODE: 'live', RAZORPAY_LIVE_ENABLED: 'false', RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', RAZORPAY_WEBHOOK_SECRET: '' } }));
   await page.route('**/*', route => {
@@ -46,13 +49,13 @@ test('Official channels and new branding are prominent across viewports and lang
       await expect(channels).toBeInViewport();
       await expect(channels).toHaveCSS('background-color', 'rgb(255, 194, 14)');
       const bannerBounds = await channels.boundingBox();
-      expect(bannerBounds.height).toBeLessThan(width > 1150 ? 220 : 360);
+      expect(bannerBounds.height).toBeLessThan(width > 1150 ? 380 : 520);
       expect(bannerBounds.x + bannerBounds.width).toBeLessThanOrEqual(width * (width <= 800 ? 0.64 : 0.51) - 8);
       await expect(channels.locator('.updates-mascot')).toHaveJSProperty('complete', true);
       expect(await channels.locator('.updates-mascot').evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
-      await expect(channels.locator('a')).toHaveCount(2);
-      await expect(channels.locator('a').nth(0)).toHaveAttribute('href', 'https://whatsapp.com/channel/0029VbEFGYQ1XqubJbDyAC21');
-      await expect(channels.locator('a').nth(1)).toHaveAttribute('href', 'https://www.instagram.com/ak_aura26/');
+      await expect(channels.locator('nav a')).toHaveCount(2);
+      await expect(channels.locator('nav a').nth(0)).toHaveAttribute('href', 'https://whatsapp.com/channel/0029VbEFGYQ1XqubJbDyAC21');
+      await expect(channels.locator('nav a').nth(1)).toHaveAttribute('href', 'https://www.instagram.com/ak_aura26/');
       for (const link of await channels.locator('a').all()) {
         await expect(link).toHaveAttribute('target', '_blank');
         await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
@@ -82,6 +85,64 @@ test('Official channels and new branding are prominent across viewports and lang
   expect(await page.locator('a[href*="adhithakarikaln_aura"]').count()).toBe(0);
   await page.goto('/contact', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('#contact a[href="https://whatsapp.com/channel/0029VbEFGYQ1XqubJbDyAC21"]')).toBeVisible();
+});
+
+for (const width of [360, 1440]) test(`Registration cutoff closes an open page and displays organiser contacts at ${width}px`, async ({ page }) => {
+  await useLivePages(page);
+  await page.setViewportSize({ width, height: 1000 });
+  await page.clock.install();
+  let closed = false;
+  let writes = 0;
+  await page.route('**/api/payments/config', route => route.fulfill({ json: {
+    enabled: true, test_only: false, mode: 'live', amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR',
+    registration_open: !closed, closes_at: '2026-12-21T19:22:00+05:30', server_now: closed ? '2026-12-21T13:52:00Z' : '2026-12-21T13:51:00Z'
+  } }));
+  await page.route('**/api/registrations', route => { writes++; return route.fulfill({ status: 403, json: { detail: { code: 'registration_closed', message: 'Registration is closed. Please contact the organisers directly.' } } }); });
+  await page.goto('/');
+  await expect(page.locator('#test-pay')).toBeEnabled();
+  await expect(page.locator('#registration-closed')).toBeHidden();
+  await expect(page.locator('.ticker-copy').first()).toContainText('Monday, 21 December 2026 at 7:22 PM IST');
+  await expect(page.locator('.ticker-copy').first().locator('a')).toHaveAttribute('href', 'https://whatsapp.com/channel/0029VbEFGYQ1XqubJbDyAC21');
+  await page.locator('#ticker-toggle').click();
+  await expect(page.locator('.ticker-track')).toHaveCSS('animation-play-state', 'paused');
+  await page.locator('#ticker-toggle').click();
+  await page.clock.fastForward(60001);
+  await expect(page.locator('#test-registration')).toBeHidden();
+  await expect(page.locator('#test-new')).toBeHidden();
+  await expect(page.locator('#test-pay')).toBeDisabled();
+  await expect(page.locator('#registration-closed')).toBeVisible();
+  await expect(page.locator('#test-payment-status')).toBeHidden();
+  expect(await page.locator('#registration-closed').evaluate(element => element.getBoundingClientRect().right)).toBeLessThan(width * (width <= 800 ? 0.64 : 0.51) - 8);
+  await expect(page.locator('#registration-closed a[href^="tel:"]')).toHaveCount(3);
+  await expect(page.locator('#registration-closed')).toContainText('+91 91595 40139');
+  await expect(page.locator('#registration-closed')).toContainText('+91 86105 72296');
+  await expect(page.locator('#registration-closed')).toContainText('+91 80568 51146');
+  await page.locator('#test-registration').dispatchEvent('submit');
+  expect(writes).toBe(0);
+  await page.locator('#registration-closed').scrollIntoViewIfNeeded();
+  await mkdir('artifacts/cutoff', { recursive: true });
+  await page.screenshot({ path: `artifacts/cutoff/closed-${width}-en.png` });
+  await page.locator('#language-toggle').click();
+  await expect(page.locator('#registration-closed')).toContainText('ஏற்பாட்டாளர்களை நேரடியாகத் தொடர்புகொள்ளவும்');
+  await page.locator('#registration-closed').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `artifacts/cutoff/closed-${width}-ta.png` });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  closed = true;
+  await page.evaluate(() => localStorage.setItem('live-registration-id', 'closed-paid-fixture'));
+  await page.route('**/api/registrations/closed-paid-fixture', route => route.fulfill({ json: {
+    id: 'closed-paid-fixture', test_only: false, status: 'CONFIRMED', registration_number: 'AK 260754', bib: 'AK 260754', pdf_ready: true, email_status: 'disabled'
+  } }));
+  await page.reload();
+  await expect(page.locator('#test-registration')).toBeHidden();
+  await expect(page.locator('#registration-closed')).toBeVisible();
+  await expect(page.locator('#test-confirmation')).toBeVisible();
+  await expect(page.locator('#test-bib-download')).toHaveAttribute('href', '/api/registrations/closed-paid-fixture/bib.pdf');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(page.locator('.ticker-track')).toHaveCSS('animation-name', 'none');
+  await expect(page.locator('#ticker-toggle')).toBeHidden();
+  await page.locator('#official-updates').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `artifacts/cutoff/reduced-motion-${width}.png` });
+  expect(await page.locator('#official-updates').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
 test('Registration terms open in a compact dialog and require explicit acceptance', async ({ page }) => {

@@ -33,7 +33,7 @@ categories:
     cash_prizes_inr: [7000, 5000, 3000]
 registration:
   opens_at: TBD
-  closes_at: TBD
+  closes_at: "2026-12-21T19:22:00+05:30"
   tshirt_sizes: ['28', '30', '32', '34', '36', '38', '40', '42', '44', '46', '48', '50']
   refund_window_days: 0
 demo:

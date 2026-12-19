@@ -155,6 +155,15 @@ class Registration(ParticipantDetails):
     test_only: bool = Field(strict=True)
 
 
+def registration_availability(config):
+    closes_at = config["registration"]["closes_at"]
+    deadline = datetime.fromisoformat(closes_at)
+    if deadline.tzinfo is None:
+        raise ValueError("Registration deadline must include a timezone.")
+    now = datetime.now(timezone.utc)
+    return {"registration_open": now < deadline, "closes_at": closes_at, "server_now": now.isoformat()}
+
+
 def install_payments(application, engine, config, origin, owner_hash, limiter):
     key_id = os.getenv("RAZORPAY_KEY_ID", "")
     key_secret = os.getenv("RAZORPAY_KEY_SECRET", "")
@@ -213,7 +222,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
 
     @application.get("/api/payments/config")
     def payment_config():
-        return {"enabled": enabled, "test_only": payment_mode != "live", "mode": payment_mode, "amount_paise": amounts["3k"], "amounts_paise": amounts, "currency": "INR"}
+        return {"enabled": enabled, "test_only": payment_mode != "live", "mode": payment_mode, "amount_paise": amounts["3k"], "amounts_paise": amounts, "currency": "INR", **registration_availability(config)}
 
     @application.post("/api/registrations", status_code=201)
     @limiter.shared_limit("60/minute", scope="demo-writes")
@@ -223,6 +232,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
         owner = owner_hash(request)
         with engine.begin() as connection:
             serialize_writes(connection)
+            require_registration_open()
             entry = connection.execute(select(entries).where(entries.c.owner_hash == owner, entries.c.request_key == str(payload.request_key))).mappings().first()
             if entry:
                 if entry["payment_mode"] != payment_mode:
@@ -251,7 +261,12 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
                 raise HTTPException(502, "Order creation could not be confirmed. Contact the organiser before retrying.") from None
         return checkout_response(entry)
 
+    def require_registration_open():
+        if not registration_availability(config)["registration_open"]:
+            raise HTTPException(403, {"code": "registration_closed", "message": "Registration is closed. Please contact the organisers directly.", "contacts": config["contacts"]})
+
     def validate_submission(payload):
+        require_registration_open()
         if not enabled:
             raise HTTPException(503, "Razorpay test checkout is not configured." if payment_mode == "test" else "Online registration is currently unavailable.")
         if payload.test_only != (payment_mode == "test") or payload.category not in config["routes"] or payload.shirt_size not in config["registration"]["tshirt_sizes"]:
@@ -265,6 +280,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
         details = payload.model_dump(mode="json", exclude={"request_key", "test_only"}, exclude_unset=True)
         with engine.begin() as connection:
             serialize_writes(connection)
+            require_registration_open()
             entry = owned(connection, identifier, request)
             if entry["payment_mode"] != payment_mode or entry["request_key"] != str(payload.request_key):
                 raise HTTPException(409, "This request does not match the existing registration.")

@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from dotenv import load_dotenv
-from demo.razorpay_payments import ACKNOWLEDGEMENTS, install_payments, payment_metadata
+from demo.razorpay_payments import ACKNOWLEDGEMENTS, install_payments, payment_metadata, registration_availability
 from demo.admin import admin_metadata, install_admin
 from demo.database import database_engine, serialize_writes
 from fastapi.responses import FileResponse, JSONResponse
@@ -296,6 +296,7 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
             copy=copy, page=page, heading=headings[page], origin=origin, structured=structured,
             start_time_label=datetime.strptime(event["start_time"], "%H:%M").strftime("%I:%M %p").lstrip("0"),
             live_payments=application.state.payment_mode == "live",
+            registration_state=registration_availability(config),
         )
 
     @application.get("/routes/{filename}")

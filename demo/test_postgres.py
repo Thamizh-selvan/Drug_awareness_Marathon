@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from io import BytesIO
 import os
 from pathlib import Path
@@ -43,7 +44,8 @@ def postgres_site():
     gateway.order.create.return_value = {"id": "order_" + token_hex(8), "amount": 25000, "currency": "INR"}
     try:
         with patch.dict("os.environ", {"ADMIN_PASSWORD_HASH": PASSWORD_HASHER.hash(password), "RENDER_EXTERNAL_HOSTNAME": "", "RAZORPAY_KEY_ID": key_id, "RAZORPAY_KEY_SECRET": token_hex(32), "RAZORPAY_WEBHOOK_SECRET": secret, "SMTP_HOST": "", "SMTP_FROM": ""}), patch("demo.razorpay_payments.razorpay.Client", return_value=gateway):
-            with TestClient(create_app(database_url=isolated), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as client:
+            with patch("demo.razorpay_payments.datetime", wraps=datetime) as clock, TestClient(create_app(database_url=isolated), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as client:
+                clock.now.return_value = datetime(2026, 12, 19, tzinfo=timezone.utc)
                 session = client.post("/api/admin/login", json={"password": password})
                 assert session.status_code == 200
                 client.headers["X-Admin-CSRF"] = session.json()["csrf"]
