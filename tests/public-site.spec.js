@@ -87,6 +87,39 @@ test('Official channels and new branding are prominent across viewports and lang
   await expect(page.locator('#contact a[href="https://whatsapp.com/channel/0029VbEFGYQ1XqubJbDyAC21"]')).toBeVisible();
 });
 
+for (const reducedMotion of ['no-preference', 'reduce']) test(`Registration ticker loops without hover or focus pauses with ${reducedMotion}`, async ({ page }) => {
+  await useLivePages(page);
+  await page.emulateMedia({ reducedMotion });
+  await page.goto('/');
+  const track = page.locator('.ticker-track');
+  const toggle = page.locator('#ticker-toggle');
+  if (reducedMotion === 'reduce') {
+    await expect(track).toHaveCSS('animation-name', 'none');
+    await expect(toggle).toBeVisible();
+    await toggle.click();
+  } else {
+    await toggle.click();
+    await expect(track).toHaveCSS('animation-play-state', 'paused');
+    await toggle.click();
+  }
+  await expect(track).toHaveCSS('animation-name', 'registration-news');
+  await expect(track).toHaveCSS('animation-play-state', 'running');
+  await page.locator('#registration-ticker').hover();
+  await expect(track).toHaveCSS('animation-play-state', 'running');
+  const firstTime = await track.evaluate(element => element.getAnimations()[0].currentTime);
+  await expect.poll(() => track.evaluate(element => element.getAnimations()[0].currentTime)).toBeGreaterThan(firstTime + 100);
+  await track.evaluate(element => { element.getAnimations()[0].currentTime = 37900; });
+  await expect.poll(() => track.evaluate(element => element.getAnimations()[0].currentTime)).toBeGreaterThan(38100);
+  const timing = await track.evaluate(element => {
+    const timing = element.getAnimations()[0].effect.getComputedTiming();
+    return { iteration: timing.currentIteration, progress: timing.progress };
+  });
+  expect(timing.iteration).toBeGreaterThanOrEqual(1);
+  expect(timing.progress).toBeLessThan(0.2);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+});
+
 for (const width of [360, 1440]) test(`Registration cutoff closes an open page and displays organiser contacts at ${width}px`, async ({ page }) => {
   await useLivePages(page);
   await page.setViewportSize({ width, height: 1000 });
@@ -139,7 +172,7 @@ for (const width of [360, 1440]) test(`Registration cutoff closes an open page a
   await expect(page.locator('#test-bib-download')).toHaveAttribute('href', '/api/registrations/closed-paid-fixture/bib.pdf');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.locator('.ticker-track')).toHaveCSS('animation-name', 'none');
-  await expect(page.locator('#ticker-toggle')).toBeHidden();
+  await expect(page.locator('#ticker-toggle')).toBeVisible();
   await page.locator('#official-updates').scrollIntoViewIfNeeded();
   await page.screenshot({ path: `artifacts/cutoff/reduced-motion-${width}.png` });
   expect(await page.locator('#official-updates').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -315,7 +348,12 @@ test('Mascot starts on the stripe, runs forward and celebrates through the finis
     await expect(canvas).toHaveAttribute('data-finish-reached', 'true');
     await expect(page.locator('#course-percent')).toHaveText('100%');
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await expect(canvas).toHaveAttribute('data-runner-visible', 'false');
+    await expect(canvas).toHaveAttribute('data-runner-visible', 'true');
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await expect.poll(() => canvas.evaluate(element => Math.abs(Number(element.dataset.runnerWorld) - Number(element.dataset.startLine)))).toBeLessThan(1);
+    const reducedStart = await canvas.evaluate(element => Number(element.dataset.runnerWorld));
+    await page.evaluate(() => window.scrollTo({ top: 700, behavior: 'instant' }));
+    await expect.poll(() => canvas.evaluate(element => Number(element.dataset.runnerWorld))).toBeGreaterThan(reducedStart + 100);
     await page.screenshot({ path: `artifacts/usability/${width}/track-reduced-motion.png` });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
   }

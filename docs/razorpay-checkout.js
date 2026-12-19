@@ -49,15 +49,19 @@
   }
   const ticker = document.getElementById('registration-ticker');
   const tickerToggle = document.getElementById('ticker-toggle');
-  tickerToggle.addEventListener('click', () => {
-    const paused = ticker.dataset.paused !== 'true';
+  const tickerMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  function setTickerPaused(paused) {
     ticker.dataset.paused = String(paused);
     tickerToggle.setAttribute('aria-pressed', String(paused));
     const label = window.siteI18n.t(paused ? 'Resume announcement' : 'Pause announcement');
     tickerToggle.setAttribute('aria-label', label);
     tickerToggle.title = label;
     tickerToggle.querySelector('img').src = `https://unpkg.com/lucide-static@0.468.0/icons/${paused ? 'play' : 'pause'}.svg`;
-  });
+  }
+  setTickerPaused(tickerMotion.matches);
+  tickerToggle.addEventListener('click', () => setTickerPaused(ticker.dataset.paused !== 'true'));
+  tickerMotion.addEventListener('change', () => setTickerPaused(tickerMotion.matches));
+  window.addEventListener('event-language-changed', () => setTickerPaused(ticker.dataset.paused === 'true'));
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden) return;
     checkDeadline();

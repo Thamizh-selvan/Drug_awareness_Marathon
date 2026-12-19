@@ -129,12 +129,12 @@
       context.fillText(window.siteI18n.t(marker.label), trackWidth * 0.1, index === markers.length - 1 ? -86 : -18, labelWidth);
       context.restore();
     });
-    if (!reducedMotion.matches && mascot.complete && mascot.naturalWidth && document.body.dataset.page === 'home') {
+    if (mascot.complete && mascot.naturalWidth && document.body.dataset.page === 'home') {
       context.save();
       context.translate(runnerHorizontal, runnerFeet);
       const mascotWidth = mobile ? 68 : 88;
       const mascotHeight = mascotWidth * 1.25;
-      const stride = finished ? 0 : Math.sin(scrollTop / 42) * 0.06;
+      const stride = finished || reducedMotion.matches ? 0 : Math.sin(scrollTop / 42) * 0.06;
       context.rotate(stride);
       context.drawImage(mascot, -mascotWidth / 2, -mascotHeight * 275 / 300, mascotWidth, mascotHeight);
       context.restore();
@@ -148,7 +148,7 @@
         const cheer = window.siteI18n.t('Hooray!');
         context.strokeText(cheer, runnerHorizontal, runnerFeet - mascotHeight - 30, mobile ? 95 : 160);
         context.fillText(cheer, runnerHorizontal, runnerFeet - mascotHeight - 30, mobile ? 95 : 160);
-        const elapsed = Math.min(1, (performance.now() - finishStarted) / 1400);
+        const elapsed = reducedMotion.matches ? 1 : Math.min(1, (performance.now() - finishStarted) / 1400);
         context.globalAlpha = 1 - elapsed;
         const colors = ['#ffc20e', '#ffffff', '#65d6a5', '#e77fa0'];
         for (let piece = 0; piece < 28; piece++) {
@@ -169,7 +169,7 @@
     document.getElementById('course-marker').textContent = markers[active]?.label || 'START';
     document.getElementById('course-percent').textContent = Math.round(progress * 100) + '%';
     canvas.dataset.worldOffset = String(scrollTop);
-    canvas.dataset.runnerVisible = String(!reducedMotion.matches);
+    canvas.dataset.runnerVisible = String(Boolean(mascot.complete && mascot.naturalWidth && document.body.dataset.page === 'home'));
     canvas.dataset.mascotLoaded = String(Boolean(mascot.complete && mascot.naturalWidth));
     canvas.dataset.runnerX = runnerHorizontal.toFixed(2);
     canvas.dataset.runnerY = (runnerFeet - scrollTop).toFixed(2);

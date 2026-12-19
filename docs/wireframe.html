@@ -106,16 +106,16 @@
     .registration-ticker a { display: inline; padding: 0; min-height: 0; font-size: inherit; border: 0; color: var(--gold); text-decoration: underline; }
     .ticker-toggle { flex: 0 0 48px; width: 48px; height: 48px; border: 0; background: transparent; cursor: pointer; }
     .ticker-toggle img { filter: invert(1); }
-    .registration-ticker:hover .ticker-track, .registration-ticker:focus-within .ticker-track, .registration-ticker[data-paused="true"] .ticker-track { animation-play-state: paused; }
+    .registration-ticker[data-paused="true"] .ticker-track { animation-play-state: paused; }
     @keyframes registration-news { to { transform: translateX(-50%); } }
     #registration-closed { width: min(520px, calc(51vw - 136px)); border-block: 2px solid var(--gold); padding: 20px 0; overflow-wrap: anywhere; }
     #registration-closed h3 { font-size: 24px; margin: 0 0 12px; }
     #registration-closed .compact-contacts { display: grid; gap: 12px; }
     #registration-closed a { min-height: 44px; display: inline-flex; align-items: center; overflow-wrap: anywhere; white-space: normal; }
     @media (prefers-reduced-motion: reduce) {
-      .ticker-track { animation: none; width: auto; }
-      .ticker-copy { white-space: normal; flex-wrap: wrap; gap: 8px; padding: 12px; }
-      .ticker-copy[aria-hidden="true"], .ticker-toggle { display: none; }
+      .registration-ticker:not([data-paused="false"]) .ticker-track { animation: none; width: auto; }
+      .registration-ticker:not([data-paused="false"]) .ticker-copy { white-space: normal; flex-wrap: wrap; gap: 8px; padding: 12px; }
+      .registration-ticker:not([data-paused="false"]) .ticker-copy[aria-hidden="true"] { display: none; }
     }
     @media (max-width: 1150px) {
       #official-updates .inner { padding: 12px; display: block; }
@@ -383,6 +383,7 @@
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+      .registration-ticker[data-paused="false"] .ticker-track { animation: registration-news 38s linear infinite !important; }
     }
   </style>
 </head>
