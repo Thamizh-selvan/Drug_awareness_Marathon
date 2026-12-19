@@ -132,15 +132,16 @@ def test_postgres_admin_delete_is_atomic_and_serialized(postgres_site):
     client, _, secret, engine = postgres_site
     identifier = str(uuid4())
     with engine.begin() as connection:
-        connection.execute(insert(entries).values(id=identifier, owner_hash="delete-fixture", request_key=str(uuid4()), name="Unpaid duplicate", email="duplicate@example.com", phone="+919000090001", category="3k", shirt_size="36", amount_paise=25000, currency="INR", status="FAILED", created_at="2026-12-18T00:00:00+00:00"))
+        connection.execute(insert(entries).values(id=identifier, owner_hash="delete-fixture", request_key=str(uuid4()), name="Unpaid duplicate", email="duplicate@example.com", phone="+919000090001", category="3k", shirt_size="36", amount_paise=25000, currency="INR", status="FAILED", order_id="order_deleted_duplicate", created_at="2026-12-18T00:00:00+00:00"))
     simulator = client.post("/api/demo/registrations", json={"name": "Simulator duplicate", "phone": "+919000090000", "category": "3k", "shirt_size": "28", "request_key": str(uuid4()), "demo_only": True}).json()
     assert client.post(f"/api/demo/registrations/{simulator['id']}/payment", json={"outcome": "failed"}).status_code == 200
     order, _ = register(client)
+    assert deliver(client, secret, payment_event(order), "evt_delete_protected_payment").status_code == 200
     unpaid = {"id": identifier, "source": "razorpay", "revision": 1, "status": "FAILED"}
-    ordered = {"id": order["id"], "source": "razorpay", "revision": 1, "status": "PENDING"}
+    ordered = {"id": order["id"], "source": "razorpay", "revision": 1, "status": "CONFIRMED"}
     endpoint = "/api/admin/registrations/delete"
     rejected = client.post(endpoint, json={"confirmation": "DELETE", "entries": [unpaid, ordered]})
-    assert rejected.status_code == 409 and "Razorpay order" in rejected.json()["detail"]
+    assert rejected.status_code == 409 and "cannot be deleted" in rejected.json()["detail"]
     with engine.connect() as connection:
         assert connection.execute(select(entries).where(entries.c.id == identifier)).first() is not None
         assert connection.execute(select(audit).where(audit.c.action == "registration_deleted")).first() is None
@@ -152,8 +153,13 @@ def test_postgres_admin_delete_is_atomic_and_serialized(postgres_site):
         assert connection.execute(select(entries).where(entries.c.id == identifier)).first() is None
         assert connection.scalar(select(func.count()).select_from(audit).where(audit.c.action == "registration_deleted")) == 2
     assert client.get("/api/admin/registrations").json()["total"] == 1
-    assert deliver(client, secret, payment_event(order), "evt_delete_protected_payment").status_code == 200
-    ordered["status"] = "CONFIRMED"
+    late_payment = payment_event(order)
+    late_payment["payload"]["payment"]["entity"]["order_id"] = "order_deleted_duplicate"
+    response = deliver(client, secret, late_payment, "evt_deleted_late_payment")
+    assert response.status_code == 200
+    assert response.json()["outcome"] == "unmatched_order_or_amount"
+    assert deliver(client, secret, late_payment, "evt_deleted_late_payment").json()["status"] == "duplicate"
+    assert client.get("/api/admin/registrations").json()["total"] == 1
     assert client.post(endpoint, json={"confirmation": "DELETE", "entries": [ordered]}).status_code == 409
     with engine.connect() as connection:
         assert connection.scalar(select(entries.c.status).where(entries.c.id == order["id"])) == "CONFIRMED"

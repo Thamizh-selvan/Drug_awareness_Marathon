@@ -71,7 +71,7 @@
   </main>
   <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-warning">
     <div class="dialog-heading"><h2 id="delete-title">Permanently delete registrations?</h2><button id="cancel-delete" class="secondary" type="button">Cancel</button></div>
-    <p id="delete-warning">These unpaid entries will be permanently removed. This cannot be undone. Paid entries, issued BIBs and entries linked to payment orders are protected.</p>
+    <p id="delete-warning">These unpaid entries will be permanently removed. This cannot be undone. Paid entries and issued BIBs are protected. Deleting does not cancel a Razorpay order. Any later payment requires manual reconciliation and will not restore the registration.</p>
     <ul id="delete-entries"></ul>
     <form id="delete-form"><label for="delete-confirmation">Type DELETE to confirm<input id="delete-confirmation" name="confirmation" pattern="DELETE" maxlength="6" autocomplete="off" spellcheck="false" required></label><button id="confirm-delete" class="danger" type="submit" disabled><img src="/admin-delete.svg" width="18" height="18" alt="">Permanently delete</button></form>
   </dialog>

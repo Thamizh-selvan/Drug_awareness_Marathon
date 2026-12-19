@@ -129,12 +129,13 @@ def test_all_data_and_excel_are_protected_and_filtered(admin_site):
     workbook.close()
 
 
-def test_admin_delete_is_confirmed_authenticated_and_atomic(admin_site):
+@pytest.mark.parametrize("order_id", [None, "order_failed_duplicate"])
+def test_admin_delete_is_confirmed_authenticated_and_atomic(admin_site, order_id):
     client, password, database = admin_site
     identifier = str(uuid4())
     engine = create_engine(f"sqlite:///{database}")
     with engine.begin() as connection:
-        connection.execute(insert(entries).values(id=identifier, owner_hash="delete-fixture", request_key=str(uuid4()), name="Unpaid duplicate", email="duplicate@example.com", phone="+919000090001", category="3k", shirt_size="36", amount_paise=25000, currency="INR", status="FAILED", created_at="2026-12-18T00:00:00+00:00"))
+        connection.execute(insert(entries).values(id=identifier, owner_hash="delete-fixture", request_key=str(uuid4()), name="Unpaid duplicate", email="duplicate@example.com", phone="+919000090001", category="3k", shirt_size="36", amount_paise=25000, currency="INR", status="FAILED", order_id=order_id, created_at="2026-12-18T00:00:00+00:00"))
     payload = {"confirmation": "DELETE", "entries": [{"id": identifier, "source": "razorpay", "revision": 1, "status": "FAILED"}]}
     endpoint = "/api/admin/registrations/delete"
     assert client.post(endpoint, json=payload).status_code == 401
@@ -157,13 +158,14 @@ def test_admin_delete_is_confirmed_authenticated_and_atomic(admin_site):
         record = connection.execute(select(audit).where(audit.c.record_id == identifier)).mappings().one()
         assert record["action"] == "registration_deleted"
         assert "duplicate@example.com" not in record["fields"]
+        assert json.loads(record["fields"])["order_id"] == order_id
     assert client.post(endpoint, json=payload).status_code == 409
     engine.dispose()
 
 
 @pytest.mark.parametrize("protection", [
     "CONFIRMED", "PAID_CASH", "REFUNDED", "PARTIALLY_REFUNDED", "CREATING_ORDER", "UNKNOWN",
-    "cash", "payment_id", "order_id", "bib_number", "upgrade_cash_paise", "receipt_reference",
+    "cash", "payment_id", "bib_number", "upgrade_cash_paise", "receipt_reference",
     "cash_batch_id", "number", "blank_number", "bib_history", "confirmation", "revision", "status",
 ])
 def test_admin_delete_protects_history_and_stale_batches(admin_site, protection):
@@ -184,7 +186,7 @@ def test_admin_delete_protects_history_and_stale_batches(admin_site, protection)
         else:
             changes = {
                 "cash": {"payment_method": "cash"}, "revision": {"revision": 2}, "status": {"status": "PENDING"},
-                "payment_id": {"payment_id": "pay_protected"}, "order_id": {"order_id": "order_protected"},
+                "payment_id": {"payment_id": "pay_protected"},
                 "bib_number": {"bib_number": 1}, "upgrade_cash_paise": {"upgrade_cash_paise": 5000},
                 "receipt_reference": {"receipt_reference": "receipt-protected"}, "cash_batch_id": {"cash_batch_id": "batch-protected"},
             }.get(protection, {"status": protection})

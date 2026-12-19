@@ -382,8 +382,6 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             return "An issued registration number or BIB protects this entry."
         if row["payment_id"] or row["refunded_paise"] or row["upgrade_cash_paise"] or row["receipt_reference"] or row["cash_batch_id"] or row["has_confirmation"]:
             return "Payment or confirmation history protects this entry."
-        if row["order_id"]:
-            return "A Razorpay order may still receive payment, even after a failed attempt."
         return ""
 
     @application.post("/api/admin/registrations/delete")
@@ -412,7 +410,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                     connection.execute(delete(entries).where(entries.c.id == current["id"]))
                 connection.execute(insert(audit).values(
                     action="registration_deleted", record_id=current["id"], credential=session["credential"],
-                    fields=json.dumps({field: current[field] for field in ("source", "status", "revision", "payment_mode")}), created_at=now,
+                    fields=json.dumps({field: current[field] for field in ("source", "status", "revision", "payment_mode", "order_id")}), created_at=now,
                 ))
         return {"deleted": len(selected)}
 

@@ -5,7 +5,7 @@ for (const width of [390, 1440]) test(`admin selected deletion is confirmed, pag
   await page.setViewportSize({ width, height: 1000 });
   const session = { csrf: 'deletion-fixture-only', idle_seconds: 900 };
   const unpaid = { id: '00000000-0000-4000-8000-000000000001', source: 'razorpay', name: '<img src=x onerror=alert(1)>', email: 'duplicate@example.com', phone: '+919000090000', category: '3k', shirt_size: '36', amount_paise: 25000, currency: 'INR', status: 'FAILED', revision: 1, created_at: '2026-12-18T00:00:00Z', can_delete: true };
-  const duplicate = { ...unpaid, id: '00000000-0000-4000-8000-000000000002', name: 'Duplicate entry' };
+  const duplicate = { ...unpaid, id: '00000000-0000-4000-8000-000000000002', name: 'Duplicate entry', order_id: 'order_failed_duplicate', payment_mode: 'live' };
   const paid = { ...unpaid, id: '00000000-0000-4000-8000-000000000003', name: 'Protected runner', status: 'CONFIRMED', bib: 'AK 260754', can_delete: false, deletion_blocked_reason: 'An issued registration number or BIB protects this entry.' };
   let items = [unpaid, duplicate, paid]; let requests = 0; let reject = true; let expired = false;
   await page.route('**/api/admin/**', route => {
@@ -34,6 +34,7 @@ for (const width of [390, 1440]) test(`admin selected deletion is confirmed, pag
   await expect(page.locator('#delete-selected')).toHaveText('Delete selected (2)');
   await page.locator('#delete-selected').click();
   await expect(page.locator('#delete-entries')).toContainText(unpaid.name);
+  await expect(page.locator('#delete-warning')).toContainText('Deleting does not cancel a Razorpay order.');
   await expect(page.locator('#delete-entries img')).toHaveCount(0);
   await expect(page.locator('#confirm-delete')).toBeDisabled();
   await page.locator('#cancel-delete').click();
