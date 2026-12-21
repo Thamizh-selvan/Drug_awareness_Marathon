@@ -103,6 +103,100 @@ for (const width of [390, 1440]) test(`organiser event day filters independent s
   await expect(page.locator('#event-total-attended')).toHaveText('-');
 });
 
+for (const width of [390, 1440]) test(`organiser saves statuses directly in paginated list at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 1000 });
+  const fields = ['tshirt_given', 'goodies_given', 'attended'];
+  const participants = Array.from({ length: 26 }, (_, index) => ({ id: `inline-${index + 1}`, registration_number: `AK 26${String(index + 1).padStart(4, '0')}`, registration_revision: 1, revision: 0, name: `Participant ${index + 1}`, category: '3k', shirt_size: '36', tshirt_given: false, goodies_given: false, attended: false }));
+  let saves = 0; let failure = ''; let releaseSave;
+  await page.route('**/api/organiser/**', async route => {
+    const request = route.request(); const url = new URL(request.url());
+    if (failure === 'expired') return route.fulfill({ status: 401, json: { detail: 'Organiser sign-in required.' } });
+    if (url.pathname.endsWith('/session')) return route.fulfill({ json: { csrf: 'inline-fixture', idle_seconds: 900 } });
+    if (request.method() === 'PATCH') {
+      saves++;
+      if (saves === 1) await new Promise(resolve => { releaseSave = resolve; });
+      if (failure === 'conflict') return route.fulfill({ status: 409, json: { detail: 'This participant changed. Search again before saving.' } });
+      if (failure === 'network') return route.abort();
+      const participant = participants.find(item => url.pathname.endsWith(`/${item.id}`));
+      const payload = request.postDataJSON();
+      expect(request.headers()['x-organiser-csrf']).toBe('inline-fixture');
+      expect(payload.revision).toBe(participant.revision);
+      expect(payload.registration_revision).toBe(1);
+      Object.assign(participant, payload, { revision: participant.revision + 1 });
+      return route.fulfill({ json: participant });
+    }
+    const totals = { participants: participants.length };
+    const pending = {};
+    for (const field of fields) { totals[field] = participants.filter(item => item[field]).length; pending[field] = participants.length - totals[field]; }
+    const filtered = participants.filter(item => url.searchParams.get('tshirt') !== 'pending' || !item.tshirt_given);
+    const current = Number(url.searchParams.get('page'));
+    return route.fulfill({ json: { items: filtered.slice((current - 1) * 25, current * 25), total: filtered.length, page_size: 25, totals, pending } });
+  });
+  await page.goto('/organiser');
+  const first = page.locator('#event-rows tr').first();
+  await page.locator('[name="tshirt"]').selectOption('pending');
+  const tshirt = first.getByRole('checkbox', { name: 'T-shirt given for AK 260001', exact: true });
+  await expect(first.getByRole('button', { name: 'Save changes for AK 260001' })).toBeDisabled();
+  await tshirt.check();
+  await expect(page.locator('#event-rows tr').nth(1).getByRole('checkbox').first()).toBeDisabled();
+  await expect(page.locator('#event-search select').first()).toBeDisabled();
+  await expect(page.locator('#event-next-page')).toBeDisabled();
+  await first.getByRole('button', { name: 'Cancel changes for AK 260001' }).click();
+  await expect(tshirt).not.toBeChecked(); expect(saves).toBe(0);
+  await tshirt.check();
+  await first.getByRole('button', { name: 'Save changes for AK 260001' }).click();
+  await expect(tshirt).toBeDisabled();
+  await expect(first.getByRole('button', { name: 'Cancel changes for AK 260001' })).toBeDisabled();
+  await expect.poll(() => typeof releaseSave).toBe('function'); releaseSave();
+  await expect(page.locator('#event-notice')).toHaveText('Saved for AK 260001.');
+  await expect(page.locator('#event-result-count')).toHaveText('25 matching participants');
+  await expect(page.locator('#event-rows')).not.toContainText('AK 260001');
+  await page.locator('[name="tshirt"]').selectOption('all');
+  await expect(tshirt).toBeChecked();
+  await expect(first.getByRole('checkbox', { name: 'Goodies given for AK 260001' })).not.toBeChecked();
+  await expect(first.getByRole('checkbox', { name: 'Attended for AK 260001' })).not.toBeChecked();
+  await expect(page.locator('#event-total-tshirt_given')).toHaveText('1');
+  await expect(page.locator('#event-pending-tshirt_given')).toHaveText('25');
+  await expect(page.locator('#event-participant')).toBeHidden();
+  await mkdir('artifacts/event-day', { recursive: true });
+  await first.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `artifacts/event-day/inline-${width}.png` });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (width === 390) expect(await page.locator('.table-region').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.locator('[name="tshirt"]').selectOption('pending');
+  await expect(page.locator('#event-rows')).not.toContainText('AK 260001');
+  await page.locator('#event-next').click();
+  await expect(tshirt).toBeChecked();
+  await tshirt.uncheck();
+  await first.getByRole('checkbox', { name: 'Attended for AK 260001' }).check();
+  await first.getByRole('button', { name: 'Save changes for AK 260001' }).click();
+  await expect(page.locator('#event-total-tshirt_given')).toHaveText('0');
+  await expect(page.locator('#event-total-attended')).toHaveText('1');
+  await page.locator('#event-next-page').click();
+  await expect(page.locator('#event-page')).toHaveText('Page 2 of 2');
+  const last = page.locator('#event-rows tr').first();
+  await last.getByRole('checkbox', { name: 'Goodies given for AK 260026' }).check();
+  await last.getByRole('button', { name: 'Save changes for AK 260026' }).click();
+  await expect(page.locator('#event-notice')).toHaveText('Saved for AK 260026.');
+  await expect(page.locator('#event-page')).toHaveText('Page 2 of 2');
+  for (const error of ['conflict', 'network']) {
+    failure = error;
+    await last.getByRole('checkbox', { name: 'Attended for AK 260026' }).check();
+    await last.getByRole('button', { name: 'Save changes for AK 260026' }).click();
+    await expect(page.locator('#event-notice')).toContainText('Search again');
+    await expect(page.locator('#event-rows')).toBeEmpty();
+    failure = ''; await page.locator('#event-find').click();
+    await page.locator('#event-next-page').click();
+    await expect(last.getByRole('checkbox', { name: 'Goodies given for AK 260026' })).toBeChecked();
+  }
+  failure = 'expired';
+  await last.getByRole('checkbox', { name: 'Attended for AK 260026' }).check();
+  await last.getByRole('button', { name: 'Save changes for AK 260026' }).click();
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#event-rows')).toBeEmpty();
+  await expect(page.locator('#event-total-tshirt_given')).toHaveText('-');
+});
+
 test('organiser sign-in uses only organiser APIs and removes data on sign-out', async ({ page }) => {
   let signedIn = false;
   await page.route('**/api/**', route => {
