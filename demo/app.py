@@ -147,7 +147,7 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Frame-Options"] = "DENY"
-        if request.url.path == "/admin" or request.url.path.startswith("/api/admin/"):
+        if request.url.path in {"/admin", "/organiser"} or request.url.path.startswith(("/api/admin/", "/api/organiser/")):
             response.headers["Cache-Control"] = "no-store, private"
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Organisers | {{ event.name_en }}</title>
+  <link rel="icon" href="/brand/favicon.ico">
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/organiser.js" defer></script>
+</head>
+<body>
+  <header class="admin-header">
+    <a class="brand" href="/"><img src="{{ organiser.logo }}" alt="{{ organiser.logo_alt_en }}" width="48" height="48"><span>{{ event.name_en }}<small>Organiser desk</small></span></a>
+    <button id="logout" class="icon-button" type="button" title="Sign out" aria-label="Sign out" hidden><img src="/admin-logout.svg" width="20" height="20" alt=""></button>
+  </header>
+  <main>
+    <p id="notice" role="status" aria-live="polite">Checking organiser session...</p>
+    <section id="login-view" class="login-view" hidden>
+      <p class="eyebrow">ORGANISERS</p><h1>Sign in</h1>
+      <form id="login-form"><label for="organiser-password">Organiser passphrase</label><input id="organiser-password" name="password" type="password" maxlength="256" autocomplete="current-password" required><button id="login-submit" class="primary" type="submit">Sign in</button></form>
+    </section>
+    <section id="workspace" hidden>
+      <div class="page-heading"><div><p class="eyebrow">COLLECTION &amp; ATTENDANCE</p><h1>Event day</h1></div></div>
+      <h2 class="totals-heading">Category totals</h2>
+      <dl class="event-totals" aria-label="Category totals">
+        <div><dt>Confirmed participants</dt><dd id="event-total-participants">-</dd></div>
+        <div><dt>T-shirts given</dt><dd id="event-total-tshirt_given">-</dd><small><strong id="event-pending-tshirt_given">-</strong> pending</small></div>
+        <div><dt>Goodies given</dt><dd id="event-total-goodies_given">-</dd><small><strong id="event-pending-goodies_given">-</strong> pending</small></div>
+        <div><dt>Attended</dt><dd id="event-total-attended">-</dd><small><strong id="event-pending-attended">-</strong> not attended</small></div>
+      </dl>
+      <form id="event-search" class="organiser-filters" role="search">
+        <label for="event-number">AK 26: last 4 digits<input id="event-number" name="number" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" placeholder="0813" autocomplete="off"></label>
+        <label>Category<select name="category"><option value="all">All categories</option><option value="3k">3K</option><option value="7k">7K</option></select></label>
+        <label>T-shirts<select name="tshirt"><option value="all">All T-shirts</option><option value="given">Given</option><option value="pending">Pending</option></select></label>
+        <label>Goodies<select name="goodies"><option value="all">All goodies</option><option value="given">Given</option><option value="pending">Pending</option></select></label>
+        <label>Attendance<select name="attendance"><option value="all">All participants</option><option value="present">Attended</option><option value="pending">Not attended</option></select></label>
+        <button id="event-find" class="primary" type="submit">Find / refresh</button><button id="event-next" class="secondary" type="reset">Clear filters</button>
+      </form>
+      <p id="event-notice" role="status" aria-live="polite"></p>
+      <section id="event-participant" aria-labelledby="event-participant-number" hidden>
+        <div class="dialog-heading"><h2 id="event-participant-number"></h2><button id="event-close" class="secondary" type="button">Close participant</button></div>
+        <div class="event-participant-layout">
+          <dl id="event-participant-details"></dl>
+          <form id="event-status-form"><fieldset id="event-status-fields"><legend class="sr-only">Collection and attendance</legend>
+            {% for field, label in [('tshirt_given', 'T-shirt given'), ('goodies_given', 'Goodies given'), ('attended', 'Attended')] %}<label class="event-check"><input type="checkbox" name="{{ field }}"><span>{{ label }}<small id="event-time-{{ field }}"></small></span></label>{% endfor %}
+          </fieldset><button id="event-save" class="primary" type="submit" disabled>Save statuses</button></form>
+        </div>
+      </section>
+      <p id="event-result-count" aria-live="polite"></p>
+      <div class="table-region" role="region" aria-label="Participants" tabindex="0"><table class="organiser-table"><thead><tr><th>Number / participant</th><th>Category / size</th><th>T-shirt</th><th>Goodies</th><th>Attendance</th><th><span class="sr-only">Open participant</span></th></tr></thead><tbody id="event-rows"></tbody></table></div>
+      <p id="event-empty" hidden>No confirmed participants match these filters.</p>
+      <nav class="pagination" aria-label="Participant pages"><button id="event-previous" class="secondary" type="button">Previous</button><span id="event-page"></span><button id="event-next-page" class="secondary" type="button">Next</button></nav>
+    </section>
+  </main>
+</body>
+</html>

@@ -20,7 +20,7 @@ from demo.admin import PASSWORD_HASHER, audit, event_day
 from demo.app import create_app
 from demo.database import database_engine, padded_number, serialize_writes
 from demo.razorpay_payments import allocate_number, entries, numbers
-from demo.test_admin import cash_payload
+from demo.test_admin import ORGANISER_TEST_PASSWORD, cash_payload
 from demo.test_razorpay import deliver, payment_event, register
 
 pytestmark = pytest.mark.skipif(os.getenv("RUN_POSTGRES_TESTS") != "1", reason="Opt-in local Docker PostgreSQL integration tests")
@@ -43,7 +43,7 @@ def postgres_site():
     gateway.utility = razorpay.Client(auth=(key_id, token_hex(32))).utility
     gateway.order.create.return_value = {"id": "order_" + token_hex(8), "amount": 25000, "currency": "INR"}
     try:
-        with patch.dict("os.environ", {"ADMIN_PASSWORD_HASH": PASSWORD_HASHER.hash(password), "RENDER_EXTERNAL_HOSTNAME": "", "RAZORPAY_KEY_ID": key_id, "RAZORPAY_KEY_SECRET": token_hex(32), "RAZORPAY_WEBHOOK_SECRET": secret, "SMTP_HOST": "", "SMTP_FROM": ""}), patch("demo.razorpay_payments.razorpay.Client", return_value=gateway):
+        with patch.dict("os.environ", {"ADMIN_PASSWORD_HASH": PASSWORD_HASHER.hash(password), "ORGANISER_PASSWORD_HASH": PASSWORD_HASHER.hash(ORGANISER_TEST_PASSWORD), "RENDER_EXTERNAL_HOSTNAME": "", "RAZORPAY_KEY_ID": key_id, "RAZORPAY_KEY_SECRET": token_hex(32), "RAZORPAY_WEBHOOK_SECRET": secret, "SMTP_HOST": "", "SMTP_FROM": ""}), patch("demo.razorpay_payments.razorpay.Client", return_value=gateway):
             with patch("demo.razorpay_payments.datetime", wraps=datetime) as clock, TestClient(create_app(database_url=isolated), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as client:
                 clock.now.return_value = datetime(2026, 12, 19, tzinfo=timezone.utc)
                 session = client.post("/api/admin/login", json={"password": password})
@@ -63,15 +63,18 @@ def test_postgres_event_day_concurrent_saves_preserve_statuses(postgres_site):
     response = client.post("/api/admin/cash-registrations", json=cash_payload())
     assert response.status_code == 201
     identifier = response.json()["participants"][0]["id"]
-    initial = client.get("/api/admin/event-day?number=0001").json()["items"][0]
+    login = client.post("/api/organiser/login", json={"password": ORGANISER_TEST_PASSWORD})
+    assert login.status_code == 200
+    client.headers["X-Organiser-CSRF"] = login.json()["csrf"]
+    initial = client.get("/api/organiser/event-day?number=0001").json()["items"][0]
     assert initial["revision"] == 0
-    endpoint = f"/api/admin/event-day/{identifier}"
+    endpoint = f"/api/organiser/event-day/{identifier}"
     payload = {"revision": 0, "registration_revision": initial["registration_revision"], "tshirt_given": True, "goodies_given": False, "attended": False}
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(lambda _: client.patch(endpoint, json=payload), range(2)))
     assert sorted(response.status_code for response in responses) == [200, 409]
     assert client.patch(endpoint, json={**payload, "revision": 1, "goodies_given": True}).status_code == 200
-    result = client.get("/api/admin/event-day?number=0001").json()
+    result = client.get("/api/organiser/event-day?number=0001").json()
     assert result["totals"] == {"participants": 1, "tshirt_given": 1, "goodies_given": 1, "attended": 0}
     assert result["items"][0]["revision"] == 2
     assert result["items"][0]["attended_at"] is None

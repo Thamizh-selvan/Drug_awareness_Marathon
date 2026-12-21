@@ -2,12 +2,15 @@ from io import BytesIO
 from datetime import datetime, timezone
 import hashlib
 import json
+from pathlib import Path
+import runpy
 from secrets import token_urlsafe
 import time
 from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from dotenv import dotenv_values
 import pytest
 from openpyxl import load_workbook
 from sqlalchemy import create_engine, insert, select, update
@@ -17,12 +20,13 @@ from demo.app import create_app, payments as demo_payments, registrations as dem
 from demo.razorpay_payments import bibs, entries, jobs, numbers, refunds
 from demo.test_razorpay import PARTICIPANT_RULES
 
+ORGANISER_TEST_PASSWORD = "event-fixture-passphrase"
 
 @pytest.fixture
 def admin_site(tmp_path):
     password = token_urlsafe(32)
     database = tmp_path / "admin.sqlite3"
-    environment = {"ADMIN_PASSWORD_HASH": PASSWORD_HASHER.hash(password), "RENDER_EXTERNAL_HOSTNAME": ""}
+    environment = {"ADMIN_PASSWORD_HASH": PASSWORD_HASHER.hash(password), "ORGANISER_PASSWORD_HASH": PASSWORD_HASHER.hash(ORGANISER_TEST_PASSWORD), "RENDER_EXTERNAL_HOSTNAME": ""}
     with patch.dict("os.environ", environment):
         with TestClient(create_app(database), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as client:
             yield client, password, database
@@ -42,19 +46,22 @@ def test_admin_cash_registration_remains_open_after_public_cutoff(admin_site):
 
 def test_event_day_lookup_and_independent_audited_statuses(admin_site):
     client, password, database = admin_site
-    assert client.get("/api/admin/event-day?number=0001").status_code == 401
+    assert client.get("/api/organiser/event-day?number=0001").status_code == 401
     session = client.post("/api/admin/login", json={"password": password}).json()
     client.headers["X-Admin-CSRF"] = session["csrf"]
     participant = client.post("/api/admin/cash-registrations", json=cash_payload()).json()["participants"][0]
+    assert client.get("/api/organiser/event-day").status_code == 401
+    organiser = client.post("/api/organiser/login", json={"password": ORGANISER_TEST_PASSWORD}).json()
+    client.headers["X-Organiser-CSRF"] = organiser["csrf"]
     suffix = participant["registration_number"].replace(" ", "")[-4:]
-    endpoint = f"/api/admin/event-day/{participant['id']}"
-    lookup = f"/api/admin/event-day?number={suffix}"
+    endpoint = f"/api/organiser/event-day/{participant['id']}"
+    lookup = f"/api/organiser/event-day?number={suffix}"
     initial = client.get(lookup).json()
     assert initial["totals"] == {"participants": 1, "tshirt_given": 0, "goodies_given": 0, "attended": 0}
     item = initial["items"][0]
     assert item["revision"] == 0
     payload = {"revision": 0, "registration_revision": item["registration_revision"], "tshirt_given": True, "goodies_given": False, "attended": False}
-    assert client.patch(endpoint, json=payload, headers={"X-Admin-CSRF": ""}).status_code == 403
+    assert client.patch(endpoint, json=payload, headers={"X-Organiser-CSRF": ""}).status_code == 403
     assert client.patch(endpoint, json=payload, headers={"Origin": "https://evil.example"}).status_code == 403
     assert client.patch(endpoint, json={**payload, "attended": "true"}).status_code == 422
     response = client.patch(endpoint, json=payload)
@@ -75,10 +82,10 @@ def test_event_day_lookup_and_independent_audited_statuses(admin_site):
     assert corrected["revision"] == 3 and corrected["tshirt_given_at"] is None
     assert corrected["goodies_given"] is True and corrected["attended"] is True
     assert client.get(lookup).json()["totals"] == {"participants": 1, "tshirt_given": 0, "goodies_given": 1, "attended": 1}
-    assert client.get("/api/admin/event-day?number=9999").json()["items"] == []
-    assert client.get("/api/admin/event-day").json()["items"] == []
+    assert client.get("/api/organiser/event-day?number=9999").json()["items"] == []
+    assert len(client.get("/api/organiser/event-day").json()["items"]) == 1
     for number in ("1", "001", "00001", "AK260001", "9000090000", "name", "%25"):
-        assert client.get(f"/api/admin/event-day?number={number}").status_code == 422
+        assert client.get(f"/api/organiser/event-day?number={number}").status_code == 422
     engine = create_engine(f"sqlite:///{database}")
     with engine.connect() as connection:
         history = connection.execute(select(audit).where(audit.c.action == "event_day_updated").order_by(audit.c.id)).mappings().all()
@@ -91,7 +98,7 @@ def test_event_day_lookup_and_independent_audited_statuses(admin_site):
         connection.execute(update(entries).where(entries.c.id == participant["id"]).values(revision=2))
     assert client.patch(endpoint, json={**payload, "revision": 3}).status_code == 409
     with TestClient(create_app(database), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as restarted:
-        assert restarted.post("/api/admin/login", json={"password": password}).status_code == 200
+        assert restarted.post("/api/organiser/login", json={"password": ORGANISER_TEST_PASSWORD}).status_code == 200
         restored = restarted.get(lookup).json()["items"][0]
         assert restored["revision"] == 3
         assert restored["tshirt_given"] is False
@@ -112,14 +119,119 @@ def test_event_day_requires_paid_real_entry_and_issued_number(admin_site, status
         connection.execute(insert(entries).values(id=identifier, owner_hash="event-fixture", request_key=str(uuid4()), name="Event Runner", email="event@example.com", phone="+919000090000", category="3k", shirt_size="36", amount_paise=25000, currency="INR", status=status, payment_mode=mode, created_at="2026-12-21T00:00:00+00:00"))
         if has_number:
             connection.execute(insert(numbers).values(registration_id=identifier, code="AK260813"))
-    session = client.post("/api/admin/login", json={"password": password}).json()
-    client.headers["X-Admin-CSRF"] = session["csrf"]
-    result = client.get("/api/admin/event-day?number=0813").json()
+    session = client.post("/api/organiser/login", json={"password": ORGANISER_TEST_PASSWORD}).json()
+    client.headers["X-Organiser-CSRF"] = session["csrf"]
+    result = client.get("/api/organiser/event-day?number=0813").json()
     assert len(result["items"]) == int(eligible)
     assert result["totals"]["participants"] == int(eligible)
-    response = client.patch(f"/api/admin/event-day/{identifier}", json={"revision": 0, "registration_revision": 1, "tshirt_given": False, "goodies_given": True, "attended": False})
+    response = client.patch(f"/api/organiser/event-day/{identifier}", json={"revision": 0, "registration_revision": 1, "tshirt_given": False, "goodies_given": True, "attended": False})
     assert response.status_code == (200 if eligible else 404)
     engine.dispose()
+
+
+def test_organiser_filters_counts_and_pagination(admin_site):
+    client, password, _ = admin_site
+    admin = client.post("/api/admin/login", json={"password": password}).json()
+    client.headers["X-Admin-CSRF"] = admin["csrf"]
+    participants = client.post("/api/admin/cash-registrations", json=cash_payload(3)).json()["participants"]
+    login = client.post("/api/organiser/login", json={"password": ORGANISER_TEST_PASSWORD}).json()
+    client.headers["X-Organiser-CSRF"] = login["csrf"]
+    endpoint = "/api/organiser/event-day"
+    assert client.patch(f"{endpoint}/{participants[0]['id']}", json={"revision": 0, "registration_revision": 1, "tshirt_given": True, "goodies_given": False, "attended": False}).status_code == 200
+    all_records = client.get(endpoint).json()
+    assert all_records["totals"] == {"participants": 3, "tshirt_given": 1, "goodies_given": 0, "attended": 0}
+    assert all_records["pending"] == {"tshirt_given": 2, "goodies_given": 3, "attended": 3}
+    pending = client.get(endpoint, params={"tshirt": "pending", "page_size": 1}).json()
+    assert pending["total"] == 2 and len(pending["items"]) == 1
+    assert pending["items"][0]["tshirt_given"] is False
+    second = client.get(endpoint, params={"tshirt": "pending", "page_size": 1, "page": 2}).json()
+    assert second["items"][0]["id"] != pending["items"][0]["id"]
+    assert client.get(endpoint, params={"tshirt": "given", "attendance": "pending"}).json()["total"] == 1
+    assert client.get(endpoint, params={"goodies": "given"}).json()["total"] == 0
+    assert client.get(endpoint, params={"category": "7k"}).json()["totals"]["participants"] == 1
+    assert client.get(endpoint, params={"tshirt": "invalid"}).status_code == 422
+    assert client.get(endpoint, params={"page_size": 101}).status_code == 422
+    assert client.get(endpoint).headers["cache-control"] == "no-store, private"
+
+
+def test_organiser_page_contains_no_admin_controls(admin_site):
+    client, _, _ = admin_site
+    response = client.get("/organiser")
+    assert response.status_code == 200
+    assert 'src="/organiser.js"' in response.text
+    assert 'name="tshirt"' in response.text and 'value="pending"' in response.text
+    for value in ('id="export"', 'id="new-cash"', 'id="delete-selected"', 'href="/admin"'):
+        assert value not in response.text
+    assert response.headers["x-robots-tag"] == "noindex, nofollow, noarchive"
+    assert 'id="event-day-tab"' not in client.get("/admin").text
+
+
+def test_organiser_access_cannot_unlock_admin(admin_site):
+    client, password, _ = admin_site
+    assert client.post("/api/organiser/login", json={"password": password}).status_code == 401
+    login = client.post("/api/organiser/login", json={"password": ORGANISER_TEST_PASSWORD})
+    assert login.status_code == 200
+    assert "HttpOnly" in login.headers["set-cookie"]
+    assert client.get("/api/organiser/event-day").status_code == 200
+    for path in ("/api/admin/session", "/api/admin/registrations"):
+        assert client.get(path).status_code == 401
+    for path in ("/api/admin/export", "/api/admin/cash-registrations", "/api/admin/registrations/delete"):
+        assert client.post(path, json={}).status_code == 401
+    token = client.cookies.get("event_organiser_local")
+    client.cookies.set("event_admin_local", token)
+    assert client.get("/api/admin/registrations").status_code == 401
+    assert client.post("/api/organiser/logout", headers={"X-Organiser-CSRF": login.json()["csrf"]}).status_code == 204
+    assert client.get("/api/organiser/event-day").status_code == 401
+
+
+def test_organiser_throttle_does_not_lock_admin(admin_site):
+    client, password, _ = admin_site
+    for _ in range(5):
+        assert client.post("/api/organiser/login", json={"password": "wrong"}).status_code == 401
+    limited = client.post("/api/organiser/login", json={"password": ORGANISER_TEST_PASSWORD})
+    assert limited.status_code == 429
+    assert limited.headers["retry-after"] == "900"
+    assert client.post("/api/admin/login", json={"password": password}).status_code == 200
+    assert client.get("/api/admin/registrations").status_code == 200
+
+
+def test_organiser_missing_configuration_fails_closed(admin_site):
+    _, password, database = admin_site
+    with patch.dict("os.environ", {"ORGANISER_PASSWORD_HASH": ""}):
+        with TestClient(create_app(database), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as client:
+            assert client.post("/api/organiser/login", json={"password": password}).status_code == 503
+            assert client.get("/api/organiser/event-day").status_code == 503
+            assert client.post("/api/admin/login", json={"password": password}).status_code == 200
+            assert client.get("/organiser").status_code == 200
+
+
+@pytest.mark.parametrize("hosted", [False, True])
+def test_organiser_setup_stores_only_hash_and_preserves_admin(tmp_path, capsys, hosted):
+    configure = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "configure-admin.py"))["configure_organiser"]
+    local = tmp_path / ".env"
+    local.write_text("ADMIN_PASSWORD_HASH='existing-admin-fixture'\n", encoding="utf-8")
+    environment = tmp_path / (".env.hosted-organiser" if hosted else ".env")
+    original = local.read_text(encoding="utf-8")
+    for values in (["short"], ["valid-fixture", "mismatched-fixture"]):
+        answers = iter(values)
+        with patch.dict(configure.__globals__, {"getpass": lambda _: next(answers)}), pytest.raises(SystemExit):
+            configure(tmp_path, hosted=hosted)
+        assert local.read_text(encoding="utf-8") == original
+        assert not dotenv_values(environment).get("ORGANISER_PASSWORD_HASH")
+    with patch.dict(configure.__globals__, {"getpass": lambda _: ORGANISER_TEST_PASSWORD}):
+        configure(tmp_path, hosted=hosted)
+        first_hash = dotenv_values(environment)["ORGANISER_PASSWORD_HASH"]
+        assert PASSWORD_HASHER.verify(first_hash, ORGANISER_TEST_PASSWORD)
+        with pytest.raises(SystemExit, match="--rotate"):
+            configure(tmp_path, hosted=hosted)
+        configure(tmp_path, hosted=hosted, rotate=True)
+    assert dotenv_values(environment)["ORGANISER_PASSWORD_HASH"] != first_hash
+    assert dotenv_values(local)["ADMIN_PASSWORD_HASH"] == "existing-admin-fixture"
+    assert ORGANISER_TEST_PASSWORD not in environment.read_text(encoding="utf-8")
+    assert ORGANISER_TEST_PASSWORD not in capsys.readouterr().out
+    assert not list(tmp_path.glob("*credentials*"))
+    if hosted:
+        assert local.read_text(encoding="utf-8") == original
 
 
 def test_admin_session_requires_password_and_csrf(admin_site):

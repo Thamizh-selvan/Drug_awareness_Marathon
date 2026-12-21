@@ -44,6 +44,8 @@ attempts = Table(
     Column("client_hash", String, nullable=False),
     Column("created_at", Float, nullable=False, index=True),
 )
+organiser_sessions = sessions.to_metadata(admin_metadata, name="organiser_sessions")
+organiser_attempts = attempts.to_metadata(admin_metadata, name="organiser_login_attempts")
 PASSWORD_HASHER = PasswordHasher()
 cash_batches = Table("cash_batches", admin_metadata,
     Column("id", String, primary_key=True), Column("request_digest", String, nullable=False),
@@ -115,46 +117,48 @@ def valid_password_hash(value):
         return False
 
 
-def install_admin(application, engine, config, public_origin, demo_entries, demo_payments):
-    password_hash = os.getenv("ADMIN_PASSWORD_HASH", "")
+def install_access(application, engine, public_origin, *, scope, password_setting, session_table, attempt_table):
+    password_hash = os.getenv(password_setting, "")
     enabled = valid_password_hash(password_hash)
     credential = sha256(password_hash.encode()).hexdigest()
-    cookie = "__Host-event_admin" if public_origin else "event_admin_local"
+    cookie = f"__Host-event_{scope}" if public_origin else f"event_{scope}_local"
+    label = "Administrator" if scope == "admin" else "Organiser"
+    access_label = "Admin" if scope == "admin" else "Organiser"
     verification_slot = BoundedSemaphore(1)
 
     def origin_check(request):
         expected = public_origin or str(request.base_url).rstrip("/")
         if request.headers.get("origin") != expected or request.headers.get("sec-fetch-site") == "cross-site":
-            raise HTTPException(403, "Same-origin admin requests only.")
+            raise HTTPException(403, f"Same-origin {scope} requests only.")
 
     def authenticated(request):
         if not enabled:
-            raise HTTPException(503, "Admin access is not configured.")
+            raise HTTPException(503, f"{access_label} access is not configured.")
         token = request.cookies.get(cookie, "")
         if len(token) != 43:
-            raise HTTPException(401, "Administrator sign-in required.")
+            raise HTTPException(401, f"{label} sign-in required.")
         digest = sha256(token.encode()).hexdigest()
         now = time.time()
         with engine.begin() as connection:
-            session = connection.execute(select(sessions).where(sessions.c.token_hash == digest)).mappings().first()
+            session = connection.execute(select(session_table).where(session_table.c.token_hash == digest)).mappings().first()
             if not session or session["credential"] != credential or now - session["last_seen"] >= IDLE_SECONDS or now - session["created_at"] >= SESSION_SECONDS:
-                connection.execute(delete(sessions).where(sessions.c.token_hash == digest))
+                connection.execute(delete(session_table).where(session_table.c.token_hash == digest))
                 session = None
             else:
-                connection.execute(update(sessions).where(sessions.c.token_hash == digest).values(last_seen=now))
+                connection.execute(update(session_table).where(session_table.c.token_hash == digest).values(last_seen=now))
         if session is None:
-            raise HTTPException(401, "Administrator sign-in required.")
+            raise HTTPException(401, f"{label} sign-in required.")
         return dict(session)
 
     def csrf_check(request, session):
         origin_check(request)
-        if not hmac.compare_digest(request.headers.get("x-admin-csrf", "").encode(), session["csrf"].encode()):
-            raise HTTPException(403, "Invalid admin request token.")
+        if not hmac.compare_digest(request.headers.get(f"x-{scope}-csrf", "").encode(), session["csrf"].encode()):
+            raise HTTPException(403, f"Invalid {scope} request token.")
 
-    @application.post("/api/admin/login")
+    @application.post(f"/api/{scope}/login")
     async def login(request: Request, response: Response):
         if not enabled:
-            raise HTTPException(503, "Admin access is not configured.")
+            raise HTTPException(503, f"{access_label} access is not configured.")
         origin_check(request)
         if request.headers.get("content-type", "").split(";")[0] != "application/json":
             raise HTTPException(400, "Invalid sign-in request.")
@@ -174,12 +178,12 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         client_hash = sha256((request.client.host if request.client else "unknown").encode()).hexdigest()
         with engine.begin() as connection:
             serialize_writes(connection)
-            connection.execute(delete(attempts).where(attempts.c.created_at <= now - LOGIN_WINDOW))
-            local_count = connection.scalar(select(func.count()).select_from(attempts).where(attempts.c.client_hash == client_hash))
-            total_count = connection.scalar(select(func.count()).select_from(attempts))
+            connection.execute(delete(attempt_table).where(attempt_table.c.created_at <= now - LOGIN_WINDOW))
+            local_count = connection.scalar(select(func.count()).select_from(attempt_table).where(attempt_table.c.client_hash == client_hash))
+            total_count = connection.scalar(select(func.count()).select_from(attempt_table))
             if local_count >= 5 or total_count >= 20:
                 raise HTTPException(429, "Too many sign-in attempts. Try again later.", headers={"Retry-After": str(LOGIN_WINDOW)})
-            connection.execute(insert(attempts).values(client_hash=client_hash, created_at=now))
+            connection.execute(insert(attempt_table).values(client_hash=client_hash, created_at=now))
         if not verification_slot.acquire(blocking=False):
             raise HTTPException(429, "Sign-in busy. Try again shortly.", headers={"Retry-After": "2"})
         try:
@@ -187,38 +191,44 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             try:
                 await run_in_threadpool(PASSWORD_HASHER.verify, password_hash, password)
             except (VerificationError, UnicodeError):
-                raise HTTPException(401, "Invalid administrator credentials.") from None
+                raise HTTPException(401, f"Invalid {label.lower()} credentials.") from None
         finally:
             verification_slot.release()
         token = token_urlsafe(32)
         csrf = token_urlsafe(32)
         with engine.begin() as connection:
-            connection.execute(delete(sessions).where((sessions.c.last_seen <= now - IDLE_SECONDS) | (sessions.c.created_at <= now - SESSION_SECONDS) | (sessions.c.credential != credential)))
-            connection.execute(delete(sessions).where(sessions.c.token_hash == sha256(request.cookies.get(cookie, "").encode()).hexdigest()))
-            connection.execute(insert(sessions).values(token_hash=sha256(token.encode()).hexdigest(), csrf=csrf, credential=credential, created_at=now, last_seen=now))
+            connection.execute(delete(session_table).where((session_table.c.last_seen <= now - IDLE_SECONDS) | (session_table.c.created_at <= now - SESSION_SECONDS) | (session_table.c.credential != credential)))
+            connection.execute(delete(session_table).where(session_table.c.token_hash == sha256(request.cookies.get(cookie, "").encode()).hexdigest()))
+            connection.execute(insert(session_table).values(token_hash=sha256(token.encode()).hexdigest(), csrf=csrf, credential=credential, created_at=now, last_seen=now))
         response.set_cookie(cookie, token, max_age=SESSION_SECONDS, httponly=True, secure=bool(public_origin), samesite="strict", path="/")
-        logger.info("admin action=login_success")
+        logger.info("%s action=login_success", scope)
         return {"csrf": csrf, "idle_seconds": IDLE_SECONDS}
 
-    @application.get("/api/admin/session")
+    @application.get(f"/api/{scope}/session")
     def session_status(request: Request):
         session = authenticated(request)
         return {"csrf": session["csrf"], "idle_seconds": IDLE_SECONDS}
 
-    @application.post("/api/admin/logout", status_code=204)
+    @application.post(f"/api/{scope}/logout", status_code=204)
     def logout(request: Request):
         session = authenticated(request)
         csrf_check(request, session)
         with engine.begin() as connection:
-            connection.execute(delete(sessions).where(sessions.c.token_hash == session["token_hash"]))
+            connection.execute(delete(session_table).where(session_table.c.token_hash == session["token_hash"]))
         response = Response(status_code=204)
         response.delete_cookie(cookie, httponly=True, secure=bool(public_origin), samesite="strict", path="/")
-        logger.info("admin action=logout")
+        logger.info("%s action=logout", scope)
         return response
 
-    def require_admin(request: Request):
+    def require_access(request: Request):
         return authenticated(request)
 
+    return require_access, csrf_check
+
+
+def install_admin(application, engine, config, public_origin, demo_entries, demo_payments):
+    require_admin, csrf_check = install_access(application, engine, public_origin, scope="admin", password_setting="ADMIN_PASSWORD_HASH", session_table=sessions, attempt_table=attempts)
+    require_organiser, organiser_csrf = install_access(application, engine, public_origin, scope="organiser", password_setting="ORGANISER_PASSWORD_HASH", session_table=organiser_sessions, attempt_table=organiser_attempts)
     categories = {category["id"]: category["fee_inr"] * 100 for category in config["categories"]}
 
     def validate_participant(participant):
@@ -365,21 +375,39 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
     def event_participant(row):
         return {**row, **{field: bool(row[f"{field}_at"]) for field in ("tshirt_given", "goodies_given", "attended")}}
 
-    @application.get("/api/admin/event-day")
-    def event_day_lookup(number: str | None = Query(None, pattern=r"^[0-9]{4}$"), session=Depends(require_admin)):
+    @application.get("/api/organiser/event-day")
+    def event_day_lookup(
+        number: str | None = Query(None, pattern=r"^[0-9]{4}$"),
+        category: Literal["all", "3k", "7k"] = "all",
+        tshirt: Literal["all", "given", "pending"] = "all",
+        goodies: Literal["all", "given", "pending"] = "all",
+        attendance: Literal["all", "present", "pending"] = "all",
+        page: int = Query(1, ge=1, le=10000), page_size: int = Query(25, ge=1, le=100),
+        session=Depends(require_organiser),
+    ):
+        statement = select(event_records)
+        if category != "all":
+            statement = statement.where(event_records.c.category == category)
+        category_records = statement.subquery()
         with engine.connect() as connection:
             totals = connection.execute(select(
                 func.count().label("participants"),
-                *(func.count(event_records.c[f"{field}_at"]).label(field) for field in ("tshirt_given", "goodies_given", "attended")),
-            ).select_from(event_records)).mappings().one()
-            rows = connection.execute(select(event_records).where(
-                func.replace(event_records.c.registration_number, " ", "") == f"AK26{number}",
-            )).mappings().all() if number is not None else []
-        return {"items": [event_participant(row) for row in rows], "totals": dict(totals)}
+                *(func.count(category_records.c[f"{field}_at"]).label(field) for field in ("tshirt_given", "goodies_given", "attended")),
+            ).select_from(category_records)).mappings().one()
+            for field, value in (("tshirt_given", tshirt), ("goodies_given", goodies), ("attended", attendance)):
+                if value != "all":
+                    column = event_records.c[f"{field}_at"]
+                    statement = statement.where(column.is_(None) if value == "pending" else column.is_not(None))
+            if number is not None:
+                statement = statement.where(func.replace(event_records.c.registration_number, " ", "") == f"AK26{number}")
+            total = connection.scalar(select(func.count()).select_from(statement.subquery()))
+            rows = connection.execute(statement.order_by(event_records.c.registration_number, event_records.c.id).offset((page - 1) * page_size).limit(page_size)).mappings().all()
+        pending = {field: totals["participants"] - totals[field] for field in ("tshirt_given", "goodies_given", "attended")}
+        return {"items": [event_participant(row) for row in rows], "totals": dict(totals), "pending": pending, "total": total, "page": page, "page_size": page_size}
 
-    @application.patch("/api/admin/event-day/{identifier}")
-    def update_event_day(identifier: UUID, payload: EventDayUpdate, request: Request, session=Depends(require_admin)):
-        csrf_check(request, session)
+    @application.patch("/api/organiser/event-day/{identifier}")
+    def update_event_day(identifier: UUID, payload: EventDayUpdate, request: Request, session=Depends(require_organiser)):
+        organiser_csrf(request, session)
         with engine.begin() as connection:
             serialize_writes(connection)
             current = connection.execute(select(event_records).where(event_records.c.id == str(identifier))).mappings().first()
@@ -617,3 +645,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
     @application.get("/admin", response_class=HTMLResponse)
     def admin_page():
         return templates.get_template("admin.html").render(event=config["event"], organiser=config["organiser"], sizes=config["registration"]["tshirt_sizes"], categories=config["categories"], policy_version=POLICY_VERSION)
+
+    @application.get("/organiser", response_class=HTMLResponse)
+    def organiser_page():
+        return templates.get_template("organiser.html").render(event=config["event"], organiser=config["organiser"])

@@ -1,21 +1,22 @@
 import { test, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 
-for (const width of [390, 1440]) test(`event day tracks independent statuses and clears private data at ${width}px`, async ({ page }) => {
+for (const width of [390, 1440]) test(`organiser event day filters independent statuses and clears private data at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 });
   let expired = false; let conflict = false; let saves = 0; let searches = 0;
   let releaseSave;
   const session = { csrf: 'event-day-fixture', idle_seconds: 900 };
   let participant = { id: '00000000-0000-4000-8000-000000000001', registration_number: 'AK 260813', registration_revision: 1, revision: 0, name: '<img src=x onerror=alert(1)>', tshirt_name: '  PRINT NAME  ', phone: '+919000090000', category: '3k', shirt_size: '36', tshirt_given: false, goodies_given: false, attended: false, tshirt_given_at: null, goodies_given_at: null, attended_at: null };
-  await page.route('**/api/admin/**', async route => {
+  await page.route('**/api/organiser/**', async route => {
     const request = route.request(); const url = new URL(request.url());
     if (expired) return route.fulfill({ status: 401, json: { detail: 'Administrator sign-in required.' } });
     if (url.pathname.endsWith('/session')) return route.fulfill({ json: session });
     if (request.method() === 'PATCH') {
       saves++;
       if (saves === 1) await new Promise(resolve => { releaseSave = resolve; });
-      expect(request.headers()['x-admin-csrf']).toBe(session.csrf);
-      expect(url.pathname).toBe(`/api/admin/event-day/${participant.id}`);
+      expect(request.headers()['x-organiser-csrf']).toBe(session.csrf);
+      expect(request.headers()['x-admin-csrf']).toBeUndefined();
+      expect(url.pathname).toBe(`/api/organiser/event-day/${participant.id}`);
       if (conflict) return route.fulfill({ status: 409, json: { detail: 'This participant changed. Search again before saving.' } });
       const payload = request.postDataJSON();
       expect(payload.revision).toBe(participant.revision);
@@ -26,14 +27,19 @@ for (const width of [390, 1440]) test(`event day tracks independent statuses and
     }
     if (url.pathname.endsWith('/event-day')) {
       if (url.searchParams.has('number')) searches++;
-      return route.fulfill({ json: { items: url.searchParams.get('number') === '0813' ? [participant] : [], totals: { participants: 20, tshirt_given: Number(participant.tshirt_given), goodies_given: Number(participant.goodies_given), attended: Number(participant.attended) } } });
+      const match = (!url.searchParams.has('number') || url.searchParams.get('number') === '0813') && (url.searchParams.get('tshirt') !== 'given' || participant.tshirt_given) && (url.searchParams.get('tshirt') !== 'pending' || !participant.tshirt_given);
+      return route.fulfill({ json: { items: match ? [participant] : [], total: Number(match), page_size: 25, pending: { tshirt_given: Number(!participant.tshirt_given), goodies_given: Number(!participant.goodies_given), attended: Number(!participant.attended) }, totals: { participants: 1, tshirt_given: Number(participant.tshirt_given), goodies_given: Number(participant.goodies_given), attended: Number(participant.attended) } } });
     }
     return route.fulfill({ json: { items: [], total: 0 } });
   });
-  await page.goto('/admin');
-  await page.getByRole('tab', { name: 'Event day', exact: true }).click();
-  await expect(page.locator('#registrations-panel')).toBeHidden();
-  await expect(page.locator('#event-total-participants')).toHaveText('20');
+  await page.goto('/organiser');
+  await expect(page.locator('#export, #new-cash, #delete-selected')).toHaveCount(0);
+  await expect(page.locator('#event-total-participants')).toHaveText('1');
+  await expect(page.locator('#event-pending-tshirt_given')).toHaveText('1');
+  await page.locator('[name="tshirt"]').selectOption('given');
+  await expect(page.locator('#event-empty')).toBeVisible();
+  await page.locator('[name="tshirt"]').selectOption('pending');
+  await expect(page.locator('#event-rows tr')).toHaveCount(1);
   await page.locator('#event-number').fill('813');
   await page.locator('#event-find').click();
   expect(searches).toBe(0);
@@ -56,8 +62,12 @@ for (const width of [390, 1440]) test(`event day tracks independent statuses and
   releaseSave();
   await expect(page.locator('#event-notice')).toHaveText('Saved for AK 260813.');
   await expect(page.locator('#event-total-tshirt_given')).toHaveText('1');
+  await expect(page.locator('#event-pending-tshirt_given')).toHaveText('0');
+  await expect(page.locator('#event-rows tr')).toHaveCount(0);
   await expect(page.locator('#event-time-tshirt_given')).toContainText('6:00 am IST');
   await expect(page.locator('#event-save')).toBeDisabled();
+  await page.locator('[name="tshirt"]').selectOption('all');
+  await expect(page.locator('#event-rows tr')).toHaveCount(1);
   await page.locator('#event-find').click();
   await expect(page.locator('#event-status-form [name="tshirt_given"]')).toBeChecked();
   await mkdir('artifacts/event-day', { recursive: true });
@@ -91,6 +101,32 @@ for (const width of [390, 1440]) test(`event day tracks independent statuses and
   await expect(page.locator('#event-participant-details')).toBeEmpty();
   await expect(page.locator('#event-number')).toHaveValue('');
   await expect(page.locator('#event-total-attended')).toHaveText('-');
+});
+
+test('organiser sign-in uses only organiser APIs and removes data on sign-out', async ({ page }) => {
+  let signedIn = false;
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    expect(path.startsWith('/api/organiser/')).toBe(true);
+    if (path.endsWith('/login')) signedIn = route.request().postDataJSON().password === 'fixture-passphrase';
+    if (!signedIn) return route.fulfill({ status: 401, json: { detail: 'Invalid organiser credentials.' } });
+    if (path.endsWith('/logout')) { signedIn = false; return route.fulfill({ status: 204 }); }
+    if (path.endsWith('/session') || path.endsWith('/login')) return route.fulfill({ json: { csrf: 'organiser-only-fixture', idle_seconds: 900 } });
+    return route.fulfill({ json: { items: [], total: 0, page_size: 25, totals: { participants: 0, tshirt_given: 0, goodies_given: 0, attended: 0 }, pending: { tshirt_given: 0, goodies_given: 0, attended: 0 } } });
+  });
+  await page.goto('/organiser');
+  await expect(page.locator('#login-view')).toBeVisible();
+  await page.locator('#organiser-password').fill('incorrect');
+  await page.locator('#login-submit').click();
+  await expect(page.locator('#notice')).toContainText('Invalid organiser credentials');
+  await page.locator('#organiser-password').fill('fixture-passphrase');
+  await page.locator('#login-submit').click();
+  await expect(page.locator('#workspace')).toBeVisible();
+  await expect(page.locator('#event-total-participants')).toHaveText('0');
+  await page.locator('#logout').click();
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#event-rows')).toBeEmpty();
+  await expect(page.locator('#organiser-password')).toHaveValue('');
 });
 
 for (const width of [390, 1440]) test(`admin selected deletion is confirmed, page-scoped and session-safe at ${width}px`, async ({ page }) => {

@@ -211,11 +211,21 @@ Razorpay receives its documented `config.display.language` value (`tam` or `en`)
 
 ## Event Day Collection And Attendance
 
-Signed-in organisers can open **Event day** in `/admin`. Enter exactly the last four digits of the issued number, including leading zeros: `0813` finds `AK 260813` (and the legacy unspaced format). Only paid cash and confirmed live online participants with issued numbers are eligible; public visitors, simulator entries, test payments, unpaid entries and refunded entries cannot use this workflow.
+Organisers use the separate `/organiser` page, not `/admin`. Its passphrase, sessions, cookies, CSRF tokens and login throttling are independent of administrator access. Organiser credentials cannot access registration editing, exports, cash registration or deletion. Do not share the admin password with collection volunteers.
 
-Confirm the participant's name, printing name, category and T-shirt size, then independently check **T-shirt given**, **Goodies given** and **Attended**, and select **Save statuses**. Collection does not automatically mark attendance. **Next participant** clears the lookup. Saved timestamps display in IST; totals refresh on lookup, with the current organiser's saved changes reflected immediately.
+Choose a separate memorable passphrase (8-256 characters) privately in the terminal:
 
-Uncheck a status and save to correct a mistake. Changes and corrections are audited with previous/new timestamps and the authenticated credential fingerprint; a shared admin credential does not identify individual volunteers. Statuses persist in `admin_event_day`, separately from payments and participant details. Competing or stale edits return a conflict and require another lookup. After a network error, look up the participant again before retrying because the first save may have reached the server. Event-day data is not added to public search responses or the existing registration exports.
+```powershell
+& .venv/Scripts/python.exe scripts/configure-admin.py --organiser --hosted
+```
+
+Only an Argon2id `ORGANISER_PASSWORD_HASH` is stored in the private `.env.hosted-organiser` file; no plaintext passphrase is saved. Import that file privately into the Render service environment and deploy, retaining all existing settings. Omit `--hosted` for local `.env` setup. Use `--rotate` for an intentional change; deploying the new hash invalidates old organiser sessions without changing admin access. Never paste passwords or environment files into chat or commit them. Without a valid hash, organiser access is disabled. Sign-in is rate-limited; sessions expire after 15 minutes idle or 8 hours absolute.
+
+Enter exactly the last four digits of the issued number, including leading zeros: `0813` finds `AK 260813` (and the legacy unspaced format). Leave the number empty to list eligible participants. Filter by category, T-shirts given/pending, goodies given/pending and attended/not attended. Filters combine; the list is paginated. Summary counts show given and pending for the chosen category, independent of list status/number filters. Only paid cash and confirmed live online participants with issued numbers are eligible; simulator entries, test payments, unpaid entries and refunded entries are excluded.
+
+Open a participant and confirm their name, printing name, category and T-shirt size. Independently check **T-shirt given**, **Goodies given** and **Attended**, then select **Save statuses**. Collection does not automatically mark attendance. **Clear filters** resets the lookup and list. Saved timestamps display in IST; totals and filtered rows refresh after saving or a new lookup. Use **Find / refresh** to pick up other volunteers' changes.
+
+Uncheck a status and save to correct a mistake. Changes and corrections are audited with previous/new timestamps and the authenticated credential fingerprint; a shared organiser credential does not identify individual volunteers. Existing statuses remain in `admin_event_day`, separately from payments and participant details. Competing or stale edits return a conflict and require another lookup. After a network error, look up the participant again before retrying because the first save may have reached the server. Event-day data is not added to public search responses or the existing registration exports.
 
 ## Cash Registrations And Numbers
 
