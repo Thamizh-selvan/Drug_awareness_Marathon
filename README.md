@@ -209,6 +209,14 @@ The public English/Tamil switch covers navigation, rules, consent, privacy/refun
 
 Razorpay receives its documented `config.display.language` value (`tam` or `en`) when a checkout opens. Provider language configuration is verified with a mock, not a real payment. Both test and live pages have Tamil coverage. Third-party street-map image labels, original artwork and generated PDF/email documents are outside this page switch. Tamil wording should receive an organizer/native-speaker review.
 
+## Event Day Collection And Attendance
+
+Signed-in organisers can open **Event day** in `/admin`. Enter exactly the last four digits of the issued number, including leading zeros: `0813` finds `AK 260813` (and the legacy unspaced format). Only paid cash and confirmed live online participants with issued numbers are eligible; public visitors, simulator entries, test payments, unpaid entries and refunded entries cannot use this workflow.
+
+Confirm the participant's name, printing name, category and T-shirt size, then independently check **T-shirt given**, **Goodies given** and **Attended**, and select **Save statuses**. Collection does not automatically mark attendance. **Next participant** clears the lookup. Saved timestamps display in IST; totals refresh on lookup, with the current organiser's saved changes reflected immediately.
+
+Uncheck a status and save to correct a mistake. Changes and corrections are audited with previous/new timestamps and the authenticated credential fingerprint; a shared admin credential does not identify individual volunteers. Statuses persist in `admin_event_day`, separately from payments and participant details. Competing or stale edits return a conflict and require another lookup. After a network error, look up the participant again before retrying because the first save may have reached the server. Event-day data is not added to public search responses or the existing registration exports.
+
 ## Cash Registrations And Numbers
 
 Numbers **AK 260009**, **AK 260023** and **AK 260139** are reserved and skipped by automatic allocation for online, individual cash and school-batch registrations. Existing issued numbers and idempotent retries remain unchanged. Reserved numbers are not assigned automatically or made available through the participant-edit form.

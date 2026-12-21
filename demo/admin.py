@@ -53,6 +53,19 @@ audit = Table("admin_registration_audit", admin_metadata,
     Column("id", Integer, primary_key=True, autoincrement=True), Column("action", String, nullable=False),
     Column("record_id", String, nullable=False), Column("credential", String, nullable=False),
     Column("fields", String, nullable=False), Column("created_at", String, nullable=False))
+event_day = Table("admin_event_day", admin_metadata,
+    Column("registration_id", String, primary_key=True),
+    Column("tshirt_given_at", String), Column("goodies_given_at", String), Column("attended_at", String),
+    Column("revision", Integer, nullable=False))
+
+
+class EventDayUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=0, strict=True)
+    registration_revision: int = Field(ge=1, strict=True)
+    tshirt_given: bool = Field(strict=True)
+    goodies_given: bool = Field(strict=True)
+    attended: bool = Field(strict=True)
 
 
 class CashParticipant(ParticipantDetails):
@@ -334,6 +347,64 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                 connection.execute(update(jobs).where(jobs.c.registration_id == str(identifier)).values(pdf=None, email_html=None))
                 connection.execute(insert(audit).values(action="category_upgraded_cash" if upgrading else "participant_updated", record_id=str(identifier), credential=session["credential"], fields=json.dumps(changed), created_at=datetime.now(timezone.utc).isoformat()))
         return {"id": str(identifier), "revision": current["revision"] + bool(changed)}
+
+    event_records = select(
+        entries.c.id, entries.c.name, entries.c.tshirt_name, entries.c.phone,
+        entries.c.category, entries.c.shirt_size, entries.c.revision.label("registration_revision"),
+        numbers.c.code.label("registration_number"),
+        event_day.c.tshirt_given_at, event_day.c.goodies_given_at, event_day.c.attended_at,
+        func.coalesce(event_day.c.revision, 0).label("revision"),
+    ).join(numbers, numbers.c.registration_id == entries.c.id).outerjoin(
+        event_day, event_day.c.registration_id == entries.c.id,
+    ).where(
+        numbers.c.code.is_not(None), numbers.c.code != "",
+        or_((entries.c.payment_method == "cash") & (entries.c.status == "PAID_CASH"),
+            (entries.c.payment_method == "razorpay") & (entries.c.payment_mode == "live") & (entries.c.status == "CONFIRMED")),
+    ).subquery()
+
+    def event_participant(row):
+        return {**row, **{field: bool(row[f"{field}_at"]) for field in ("tshirt_given", "goodies_given", "attended")}}
+
+    @application.get("/api/admin/event-day")
+    def event_day_lookup(number: str | None = Query(None, pattern=r"^[0-9]{4}$"), session=Depends(require_admin)):
+        with engine.connect() as connection:
+            totals = connection.execute(select(
+                func.count().label("participants"),
+                *(func.count(event_records.c[f"{field}_at"]).label(field) for field in ("tshirt_given", "goodies_given", "attended")),
+            ).select_from(event_records)).mappings().one()
+            rows = connection.execute(select(event_records).where(
+                func.replace(event_records.c.registration_number, " ", "") == f"AK26{number}",
+            )).mappings().all() if number is not None else []
+        return {"items": [event_participant(row) for row in rows], "totals": dict(totals)}
+
+    @application.patch("/api/admin/event-day/{identifier}")
+    def update_event_day(identifier: UUID, payload: EventDayUpdate, request: Request, session=Depends(require_admin)):
+        csrf_check(request, session)
+        with engine.begin() as connection:
+            serialize_writes(connection)
+            current = connection.execute(select(event_records).where(event_records.c.id == str(identifier))).mappings().first()
+            if not current:
+                raise HTTPException(404, "Confirmed participant with an issued number not found.")
+            if current["revision"] != payload.revision or current["registration_revision"] != payload.registration_revision:
+                raise HTTPException(409, "This participant changed. Search again before saving.")
+            now = datetime.now(timezone.utc).isoformat()
+            changes = {}
+            for field in ("tshirt_given", "goodies_given", "attended"):
+                column = f"{field}_at"
+                if bool(current[column]) != getattr(payload, field):
+                    changes[column] = now if getattr(payload, field) else None
+            if changes:
+                values = {**changes, "revision": current["revision"] + 1}
+                if current["revision"]:
+                    connection.execute(update(event_day).where(event_day.c.registration_id == str(identifier)).values(**values))
+                else:
+                    connection.execute(insert(event_day).values(registration_id=str(identifier), **values))
+                connection.execute(insert(audit).values(
+                    action="event_day_updated", record_id=str(identifier), credential=session["credential"],
+                    fields=json.dumps({field: {"before": current[field], "after": value} for field, value in changes.items()}), created_at=now,
+                ))
+            saved = connection.execute(select(event_records).where(event_records.c.id == str(identifier))).mappings().one()
+        return event_participant(saved)
 
     refund_totals = select(refunds.c.payment_id, refunds.c.payment_mode, func.sum(refunds.c.amount).label("refunded_paise")).group_by(refunds.c.payment_id, refunds.c.payment_mode).subquery()
     combined = union_all(

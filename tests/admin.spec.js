@@ -1,6 +1,98 @@
 import { test, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 
+for (const width of [390, 1440]) test(`event day tracks independent statuses and clears private data at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 1000 });
+  let expired = false; let conflict = false; let saves = 0; let searches = 0;
+  let releaseSave;
+  const session = { csrf: 'event-day-fixture', idle_seconds: 900 };
+  let participant = { id: '00000000-0000-4000-8000-000000000001', registration_number: 'AK 260813', registration_revision: 1, revision: 0, name: '<img src=x onerror=alert(1)>', tshirt_name: '  PRINT NAME  ', phone: '+919000090000', category: '3k', shirt_size: '36', tshirt_given: false, goodies_given: false, attended: false, tshirt_given_at: null, goodies_given_at: null, attended_at: null };
+  await page.route('**/api/admin/**', async route => {
+    const request = route.request(); const url = new URL(request.url());
+    if (expired) return route.fulfill({ status: 401, json: { detail: 'Administrator sign-in required.' } });
+    if (url.pathname.endsWith('/session')) return route.fulfill({ json: session });
+    if (request.method() === 'PATCH') {
+      saves++;
+      if (saves === 1) await new Promise(resolve => { releaseSave = resolve; });
+      expect(request.headers()['x-admin-csrf']).toBe(session.csrf);
+      expect(url.pathname).toBe(`/api/admin/event-day/${participant.id}`);
+      if (conflict) return route.fulfill({ status: 409, json: { detail: 'This participant changed. Search again before saving.' } });
+      const payload = request.postDataJSON();
+      expect(payload.revision).toBe(participant.revision);
+      expect(payload.registration_revision).toBe(1);
+      participant = { ...participant, ...payload, revision: participant.revision + 1 };
+      for (const field of ['tshirt_given', 'goodies_given', 'attended']) participant[`${field}_at`] = participant[field] ? '2026-12-27T00:30:00Z' : null;
+      return route.fulfill({ json: participant });
+    }
+    if (url.pathname.endsWith('/event-day')) {
+      if (url.searchParams.has('number')) searches++;
+      return route.fulfill({ json: { items: url.searchParams.get('number') === '0813' ? [participant] : [], totals: { participants: 20, tshirt_given: Number(participant.tshirt_given), goodies_given: Number(participant.goodies_given), attended: Number(participant.attended) } } });
+    }
+    return route.fulfill({ json: { items: [], total: 0 } });
+  });
+  await page.goto('/admin');
+  await page.getByRole('tab', { name: 'Event day', exact: true }).click();
+  await expect(page.locator('#registrations-panel')).toBeHidden();
+  await expect(page.locator('#event-total-participants')).toHaveText('20');
+  await page.locator('#event-number').fill('813');
+  await page.locator('#event-find').click();
+  expect(searches).toBe(0);
+  await page.locator('#event-number').fill('0813');
+  await page.locator('#event-number').press('Enter');
+  await expect(page.locator('#event-participant')).toBeVisible();
+  await expect(page.locator('#event-participant-details')).toContainText(participant.name);
+  await expect(page.locator('#event-participant-details img')).toHaveCount(0);
+  expect(await page.locator('#event-participant-details dd').nth(1).textContent()).toBe('  PRINT NAME  ');
+  await expect(page.locator('#event-save')).toBeDisabled();
+  await page.locator('#event-status-form [name="tshirt_given"]').check();
+  await expect(page.locator('#event-status-form [name="attended"]')).not.toBeChecked();
+  await expect(page.locator('#event-status-form [name="goodies_given"]')).not.toBeChecked();
+  await page.locator('#event-save').click();
+  await expect(page.locator('#event-number')).toBeDisabled();
+  await expect(page.locator('#event-next')).toBeDisabled();
+  await expect(page.locator('#event-status-form [name="attended"]')).toBeDisabled();
+  await expect(page.locator('#event-save')).toBeDisabled();
+  await expect.poll(() => typeof releaseSave).toBe('function');
+  releaseSave();
+  await expect(page.locator('#event-notice')).toHaveText('Saved for AK 260813.');
+  await expect(page.locator('#event-total-tshirt_given')).toHaveText('1');
+  await expect(page.locator('#event-time-tshirt_given')).toContainText('6:00 am IST');
+  await expect(page.locator('#event-save')).toBeDisabled();
+  await page.locator('#event-find').click();
+  await expect(page.locator('#event-status-form [name="tshirt_given"]')).toBeChecked();
+  await mkdir('artifacts/event-day', { recursive: true });
+  await page.screenshot({ path: `artifacts/event-day/${width}.png`, fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('#event-status-form [name="tshirt_given"]').uncheck();
+  await page.locator('#event-status-form [name="goodies_given"]').check();
+  await page.locator('#event-status-form [name="attended"]').check();
+  await page.locator('#event-save').click();
+  await expect(page.locator('#event-notice')).toHaveText('Saved for AK 260813.');
+  await expect(page.locator('#event-total-tshirt_given')).toHaveText('0');
+  await expect(page.locator('#event-total-attended')).toHaveText('1');
+  conflict = true;
+  await page.locator('#event-status-form [name="tshirt_given"]').check();
+  await page.locator('#event-save').click();
+  await expect(page.locator('#event-notice')).toContainText('Search again');
+  await expect(page.locator('#event-participant')).toBeHidden();
+  expect(saves).toBe(3);
+  await page.locator('#event-next').click();
+  await expect(page.locator('#event-number')).toHaveValue('');
+  await page.locator('#event-number').fill('9999');
+  await page.locator('#event-find').click();
+  await expect(page.locator('#event-notice')).toContainText('No confirmed participant');
+  await page.locator('#event-number').fill('0813');
+  await page.locator('#event-find').click();
+  await expect(page.locator('#event-participant')).toBeVisible();
+  expired = true;
+  await page.locator('#event-status-form [name="tshirt_given"]').check();
+  await page.locator('#event-save').click();
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#event-participant-details')).toBeEmpty();
+  await expect(page.locator('#event-number')).toHaveValue('');
+  await expect(page.locator('#event-total-attended')).toHaveText('-');
+});
+
 for (const width of [390, 1440]) test(`admin selected deletion is confirmed, page-scoped and session-safe at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 });
   const session = { csrf: 'deletion-fixture-only', idle_seconds: 900 };

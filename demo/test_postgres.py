@@ -16,7 +16,7 @@ from sqlalchemy import func, insert, select
 from sqlalchemy.engine import URL
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from demo.admin import PASSWORD_HASHER, audit
+from demo.admin import PASSWORD_HASHER, audit, event_day
 from demo.app import create_app
 from demo.database import database_engine, padded_number, serialize_writes
 from demo.razorpay_payments import allocate_number, entries, numbers
@@ -56,6 +56,30 @@ def postgres_site():
         with administrator.begin() as connection:
             connection.execute(DropSchema(schema, cascade=True))
         administrator.dispose()
+
+
+def test_postgres_event_day_concurrent_saves_preserve_statuses(postgres_site):
+    client, _, _, engine = postgres_site
+    response = client.post("/api/admin/cash-registrations", json=cash_payload())
+    assert response.status_code == 201
+    identifier = response.json()["participants"][0]["id"]
+    initial = client.get("/api/admin/event-day?number=0001").json()["items"][0]
+    assert initial["revision"] == 0
+    endpoint = f"/api/admin/event-day/{identifier}"
+    payload = {"revision": 0, "registration_revision": initial["registration_revision"], "tshirt_given": True, "goodies_given": False, "attended": False}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: client.patch(endpoint, json=payload), range(2)))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    assert client.patch(endpoint, json={**payload, "revision": 1, "goodies_given": True}).status_code == 200
+    result = client.get("/api/admin/event-day?number=0001").json()
+    assert result["totals"] == {"participants": 1, "tshirt_given": 1, "goodies_given": 1, "attended": 0}
+    assert result["items"][0]["revision"] == 2
+    assert result["items"][0]["attended_at"] is None
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(event_day)) == 1
+        assert connection.scalar(select(func.count()).select_from(audit).where(audit.c.action == "event_day_updated")) == 2
+        assert connection.scalar(select(entries.c.status).where(entries.c.id == identifier)) == "PAID_CASH"
+        assert connection.scalar(select(numbers.c.code).where(numbers.c.registration_id == identifier)) == "AK 260001"
 
 
 def test_postgres_cash_online_payment_and_export(postgres_site):

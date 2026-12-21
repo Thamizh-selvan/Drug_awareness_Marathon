@@ -12,7 +12,7 @@ import pytest
 from openpyxl import load_workbook
 from sqlalchemy import create_engine, insert, select, update
 
-from demo.admin import CashBatch, PASSWORD_HASHER, attempts, audit, cash_batches, sessions
+from demo.admin import CashBatch, PASSWORD_HASHER, attempts, audit, cash_batches, event_day, sessions
 from demo.app import create_app, payments as demo_payments, registrations as demo_entries
 from demo.razorpay_payments import bibs, entries, jobs, numbers, refunds
 from demo.test_razorpay import PARTICIPANT_RULES
@@ -38,6 +38,88 @@ def test_admin_cash_registration_remains_open_after_public_cutoff(admin_site):
         response = client.post("/api/admin/cash-registrations", json=cash_payload())
         assert response.status_code == 201
         assert response.json()["participants"][0]["registration_number"]
+
+
+def test_event_day_lookup_and_independent_audited_statuses(admin_site):
+    client, password, database = admin_site
+    assert client.get("/api/admin/event-day?number=0001").status_code == 401
+    session = client.post("/api/admin/login", json={"password": password}).json()
+    client.headers["X-Admin-CSRF"] = session["csrf"]
+    participant = client.post("/api/admin/cash-registrations", json=cash_payload()).json()["participants"][0]
+    suffix = participant["registration_number"].replace(" ", "")[-4:]
+    endpoint = f"/api/admin/event-day/{participant['id']}"
+    lookup = f"/api/admin/event-day?number={suffix}"
+    initial = client.get(lookup).json()
+    assert initial["totals"] == {"participants": 1, "tshirt_given": 0, "goodies_given": 0, "attended": 0}
+    item = initial["items"][0]
+    assert item["revision"] == 0
+    payload = {"revision": 0, "registration_revision": item["registration_revision"], "tshirt_given": True, "goodies_given": False, "attended": False}
+    assert client.patch(endpoint, json=payload, headers={"X-Admin-CSRF": ""}).status_code == 403
+    assert client.patch(endpoint, json=payload, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.patch(endpoint, json={**payload, "attended": "true"}).status_code == 422
+    response = client.patch(endpoint, json=payload)
+    assert response.status_code == 200
+    saved = response.json()
+    assert saved["tshirt_given"] is True and saved["tshirt_given_at"]
+    assert saved["goodies_given"] is False and saved["attended"] is False
+    assert saved["revision"] == 1
+    assert client.patch(endpoint, json=payload).status_code == 409
+    payload["revision"] = 1
+    assert client.patch(endpoint, json=payload).json()["revision"] == 1
+    payload.update(goodies_given=True, attended=True)
+    saved = client.patch(endpoint, json=payload).json()
+    assert saved["revision"] == 2 and saved["attended_at"] and saved["goodies_given_at"]
+    assert saved["tshirt_given_at"] == response.json()["tshirt_given_at"]
+    payload.update(revision=2, tshirt_given=False)
+    corrected = client.patch(endpoint, json=payload).json()
+    assert corrected["revision"] == 3 and corrected["tshirt_given_at"] is None
+    assert corrected["goodies_given"] is True and corrected["attended"] is True
+    assert client.get(lookup).json()["totals"] == {"participants": 1, "tshirt_given": 0, "goodies_given": 1, "attended": 1}
+    assert client.get("/api/admin/event-day?number=9999").json()["items"] == []
+    assert client.get("/api/admin/event-day").json()["items"] == []
+    for number in ("1", "001", "00001", "AK260001", "9000090000", "name", "%25"):
+        assert client.get(f"/api/admin/event-day?number={number}").status_code == 422
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        history = connection.execute(select(audit).where(audit.c.action == "event_day_updated").order_by(audit.c.id)).mappings().all()
+        assert len(history) == 3
+        assert json.loads(history[-1]["fields"])["tshirt_given_at"] == {"before": response.json()["tshirt_given_at"], "after": None}
+        assert connection.scalar(select(entries.c.status).where(entries.c.id == participant["id"])) == "PAID_CASH"
+        assert connection.scalar(select(entries.c.revision).where(entries.c.id == participant["id"])) == item["registration_revision"]
+        assert connection.scalar(select(event_day.c.revision)) == 3
+    with engine.begin() as connection:
+        connection.execute(update(entries).where(entries.c.id == participant["id"]).values(revision=2))
+    assert client.patch(endpoint, json={**payload, "revision": 3}).status_code == 409
+    with TestClient(create_app(database), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as restarted:
+        assert restarted.post("/api/admin/login", json={"password": password}).status_code == 200
+        restored = restarted.get(lookup).json()["items"][0]
+        assert restored["revision"] == 3
+        assert restored["tshirt_given"] is False
+        assert restored["goodies_given"] is True and restored["attended"] is True
+    engine.dispose()
+
+
+@pytest.mark.parametrize("status,mode,has_number,eligible", [
+    ("CONFIRMED", "live", True, True), ("CONFIRMED", "test", True, False),
+    ("PENDING", "live", True, False), ("REFUNDED", "live", True, False),
+    ("CONFIRMED", "live", False, False),
+])
+def test_event_day_requires_paid_real_entry_and_issued_number(admin_site, status, mode, has_number, eligible):
+    client, password, database = admin_site
+    identifier = str(uuid4())
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        connection.execute(insert(entries).values(id=identifier, owner_hash="event-fixture", request_key=str(uuid4()), name="Event Runner", email="event@example.com", phone="+919000090000", category="3k", shirt_size="36", amount_paise=25000, currency="INR", status=status, payment_mode=mode, created_at="2026-12-21T00:00:00+00:00"))
+        if has_number:
+            connection.execute(insert(numbers).values(registration_id=identifier, code="AK260813"))
+    session = client.post("/api/admin/login", json={"password": password}).json()
+    client.headers["X-Admin-CSRF"] = session["csrf"]
+    result = client.get("/api/admin/event-day?number=0813").json()
+    assert len(result["items"]) == int(eligible)
+    assert result["totals"]["participants"] == int(eligible)
+    response = client.patch(f"/api/admin/event-day/{identifier}", json={"revision": 0, "registration_revision": 1, "tshirt_given": False, "goodies_given": True, "attended": False})
+    assert response.status_code == (200 if eligible else 404)
+    engine.dispose()
 
 
 def test_admin_session_requires_password_and_csrf(admin_site):

@@ -48,6 +48,11 @@
       </form>
     </section>
     <section id="workspace" hidden>
+      <div class="workspace-tabs" role="tablist" aria-label="Administration views">
+        <button id="registrations-tab" role="tab" aria-controls="registrations-panel" aria-selected="true" data-workspace-tab="registrations" type="button">Registrations</button>
+        <button id="event-day-tab" role="tab" aria-controls="event-day-panel" aria-selected="false" tabindex="-1" data-workspace-tab="event-day" type="button">Event day</button>
+      </div>
+      <div id="registrations-panel" role="tabpanel" aria-labelledby="registrations-tab">
       <div class="page-heading"><div><p class="eyebrow">PARTICIPANTS</p><h1>Registrations</h1></div><div class="actions"><button id="new-cash" class="secondary" type="button">Cash registration</button><button id="export-tshirts" class="secondary" type="button" title="Paid registrations only: printing name, size and registration number"><img src="/admin-download.svg" width="18" height="18" alt="">Export T-shirt list</button><button id="export-contacts" class="secondary" type="button" title="Paid registrations only: participant name and contact number"><img src="/admin-download.svg" width="18" height="18" alt="">Export contacts</button><button id="export" class="primary" type="button"><img src="/admin-download.svg" width="18" height="18" alt="">Export Excel</button></div></div>
       <form id="filters" class="filters" role="search">
         <label class="search-field">Search<input type="search" name="query" maxlength="120" placeholder="Player, number, school or receipt" autocomplete="off"></label>
@@ -67,6 +72,37 @@
       </div>
       <p id="empty" hidden>No registrations match these filters.</p>
       <nav class="pagination" aria-label="Results pages"><button id="previous" class="secondary" type="button" disabled>Previous</button><span id="page-number"></span><button id="next" class="secondary" type="button" disabled>Next</button></nav>
+      </div>
+      <div id="event-day-panel" role="tabpanel" aria-labelledby="event-day-tab" hidden>
+        <div class="page-heading"><div><p class="eyebrow">COLLECTION &amp; ATTENDANCE</p><h1>Event day</h1></div></div>
+        <dl class="event-totals" aria-label="Event day totals">
+          <div><dt>Confirmed participants</dt><dd id="event-total-participants">-</dd></div>
+          <div><dt>T-shirts given</dt><dd id="event-total-tshirt_given">-</dd></div>
+          <div><dt>Goodies given</dt><dd id="event-total-goodies_given">-</dd></div>
+          <div><dt>Attended</dt><dd id="event-total-attended">-</dd></div>
+        </dl>
+        <form id="event-search" class="event-search" role="search">
+          <label for="event-number">Registration number: last 4 digits<span class="event-number-field"><span aria-hidden="true">AK 26</span><input id="event-number" name="number" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" placeholder="0813" autocomplete="off" required></span></label>
+          <button id="event-find" class="primary" type="submit">Find participant</button>
+          <button id="event-next" class="secondary" type="reset">Next participant</button>
+        </form>
+        <p id="event-notice" role="status" aria-live="polite"></p>
+        <section id="event-participant" aria-labelledby="event-participant-number" hidden>
+          <h2 id="event-participant-number"></h2>
+          <div class="event-participant-layout">
+            <dl id="event-participant-details"></dl>
+            <form id="event-status-form">
+              <fieldset id="event-status-fields">
+                <legend class="sr-only">Collection and attendance</legend>
+                {% for field, label in [('tshirt_given', 'T-shirt given'), ('goodies_given', 'Goodies given'), ('attended', 'Attended')] %}
+                <label class="event-check"><input type="checkbox" name="{{ field }}"><span>{{ label }}<small id="event-time-{{ field }}"></small></span></label>
+                {% endfor %}
+              </fieldset>
+              <button id="event-save" class="primary" type="submit" disabled>Save statuses</button>
+            </form>
+          </div>
+        </section>
+      </div>
     </section>
   </main>
   <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-warning">
