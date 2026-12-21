@@ -112,6 +112,18 @@
     #registration-closed h3 { font-size: 24px; margin: 0 0 12px; }
     #registration-closed .compact-contacts { display: grid; gap: 12px; }
     #registration-closed a { min-height: 44px; display: inline-flex; align-items: center; overflow-wrap: anywhere; white-space: normal; }
+    #registration-search .inner { width: calc(51vw - 80px); padding: 24px 48px; border-block: 1px solid #9eb4a7; overflow-wrap: anywhere; }
+    #registration-search h2 { font-size: 28px; }
+    .phone-search-actions { display: flex; gap: 8px; align-items: center; }
+    .phone-search-actions button { display: inline-flex; gap: 8px; align-items: center; justify-content: center; cursor: pointer; }
+    .phone-search-actions button:disabled { opacity: 0.6; cursor: wait; }
+    #phone-search-clear { flex: 0 0 48px; width: 48px; padding: 0; }
+    #phone-search-status { margin: 12px 0 0; min-height: 24px; }
+    #phone-search-results { list-style: none; padding: 0; margin: 0; }
+    #phone-search-results li { border-top: 1px solid #9eb4a7; padding: 18px 0 0; margin-top: 18px; }
+    #phone-search-results dl { margin: 0; }
+    #phone-search-results dt { color: #d4e0da; font-size: 14px; }
+    #phone-search-results dd { margin: 0 0 12px; font-weight: bold; white-space: pre-wrap; overflow-wrap: anywhere; }
     @media (prefers-reduced-motion: reduce) {
       .registration-ticker:not([data-paused="false"]) .ticker-track { animation: none; width: auto; }
       .registration-ticker:not([data-paused="false"]) .ticker-copy { white-space: normal; flex-wrap: wrap; gap: 8px; padding: 12px; }
@@ -127,6 +139,8 @@
     }
     @media (max-width: 800px) {
       #registration-closed { width: calc(64vw - 36px); }
+      #registration-search .inner { width: calc(64vw - 16px); padding: 24px 12px; }
+      #registration-search h2 { font-size: 22px; }
       .event-updates { width: calc(64vw - 16px); }
       body[data-page="home"] #contact .inner { width: calc(64vw - 16px); padding-right: 12px; }
       body[data-page="home"] #contact .contact-card { padding: 14px; }
@@ -441,8 +455,21 @@
           <a class="flag" href="{{ '#test-checkout' if live_payments else '#registration' }}">Register</a>
           <div><div class="clock" data-start="{{ event.starts_at }}" aria-label="Countdown to 27 December 2026, {{ start_time_label }} IST"><div><strong>--</strong><small>DAYS</small></div><div><strong>--</strong><small>HOURS</small></div><div><strong>--</strong><small>MINS</small></div><div><strong>--</strong><small>SECS</small></div></div><p class="clock-note">27 December 2026 / {{ start_time_label }} IST</p></div>
         </div>
+        <a href="#registration-search" class="search-registration-link">Find my registration</a>
         <a class="organiser-badge" href="/about"><img class="association-logo" src="{{ organiser.logo }}" srcset="/brand/logo-192.png 192w, /brand/logo-512.png 512w" sizes="64px" width="64" height="64" alt="{{ organiser.logo_alt_en }}"><span><small data-org="label">{{ organiser.label_en }}</small><strong data-org="name">{{ organiser.name_en }}</strong></span></a>
       </div><a class="mascot-hero" href="#pledge"><img src="mascot.svg" width="180" height="225" alt="Hope, a smiling relay baton waving with a sprout on its head"><span data-copy="mascotMessage"></span></a></section>
+      <section id="registration-search" aria-labelledby="phone-search-heading"><div class="inner">
+        <h2 id="phone-search-heading">Find my registration</h2>
+        <form id="phone-search-form" method="post" action="/api/registrations/search">
+          <label class="field" for="phone-search-input">Registered mobile number (+91)<input id="phone-search-input" name="phone" type="tel" inputmode="tel" pattern="(\+91)?[6-9][0-9]{9}" minlength="10" maxlength="13" required autocomplete="off" title="Enter a 10-digit Indian mobile number"></label>
+          <div class="phone-search-actions">
+            <button class="demo-button" id="phone-search-submit" type="submit"><img src="https://unpkg.com/lucide-static@0.468.0/icons/search.svg" alt="" width="20" height="20"><span>Search</span></button>
+            <button class="demo-button secondary" id="phone-search-clear" type="reset" aria-label="Clear search" title="Clear search"><img src="https://unpkg.com/lucide-static@0.468.0/icons/x.svg" alt="" width="20" height="20" style="filter:invert(1)"></button>
+          </div>
+        </form>
+        <p id="phone-search-status" role="status" aria-live="polite"></p>
+        <ol id="phone-search-results" aria-label="Matching registrations" hidden></ol>
+      </div></section>
       <section id="lanes"><div class="inner">
         <div class="section-heading"><h2>Choose your lane</h2><span class="marker">01 / 1K</span></div>
         <fieldset><legend>Walk or run. Find your distance.</legend><div class="lanes" id="lane-options"></div></fieldset>

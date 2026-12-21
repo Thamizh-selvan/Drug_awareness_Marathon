@@ -4,6 +4,15 @@ window.tamilEventCopy = Object.freeze({
 });
 
 window.tamilMessages = {
+  'Find my registration': 'எனது பதிவைத் தேடுங்கள்',
+  'Registered mobile number (+91)': 'பதிவு செய்த கைப்பேசி எண் (+91)',
+  'Search': 'தேடு',
+  'Clear search': 'தேடலை அழி',
+  'Searching...': 'தேடுகிறது...',
+  'Matching registrations': 'பொருந்தும் பதிவுகள்',
+  'No confirmed registration found for this mobile number.': 'இந்தக் கைப்பேசி எண்ணுக்கு உறுதிசெய்யப்பட்ட பதிவு இல்லை.',
+  'Too many searches. Please try again in a minute.': 'அதிக தேடல்கள். ஒரு நிமிடம் கழித்து மீண்டும் முயற்சிக்கவும்.',
+  'Search is unavailable. Please try again.': 'தற்போது தேட முடியவில்லை. மீண்டும் முயற்சிக்கவும்.',
   'Registration announcement': 'பதிவு அறிவிப்பு',
   'Registration closes Monday, 21 December 2026 at 7:22 PM IST.': 'திங்கட்கிழமை, 21 டிசம்பர் 2026 அன்று மாலை 7:22 மணிக்கு (இந்திய நேரம்) பதிவு முடிவடைகிறது.',
   'Join our WhatsApp channel for event updates.': 'நிகழ்வு அறிவிப்புகளுக்கு எங்கள் WhatsApp சேனலில் இணையுங்கள்.',

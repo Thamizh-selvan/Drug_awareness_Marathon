@@ -1,4 +1,73 @@
 (() => {
+  const form = document.getElementById('phone-search-form');
+  const input = document.getElementById('phone-search-input');
+  const submit = document.getElementById('phone-search-submit');
+  const status = document.getElementById('phone-search-status');
+  const results = document.getElementById('phone-search-results');
+  let activeRequest;
+  function clearSearch() {
+    activeRequest?.abort();
+    activeRequest = null;
+    results.replaceChildren();
+    results.hidden = true;
+    status.textContent = '';
+    submit.disabled = false;
+    form.setAttribute('aria-busy', 'false');
+  }
+  input.addEventListener('input', clearSearch);
+  form.addEventListener('reset', () => { clearSearch(); input.focus(); });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!form.reportValidity()) return;
+    clearSearch();
+    const controller = new AbortController();
+    activeRequest = controller;
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    submit.disabled = true;
+    form.setAttribute('aria-busy', 'true');
+    status.textContent = 'Searching...';
+    try {
+      const response = await fetch('/api/registrations/search', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Demo-Request': '1' },
+        body: JSON.stringify({ phone: input.value }), signal: controller.signal, cache: 'no-store'
+      });
+      if (activeRequest !== controller) return;
+      if (!response.ok) {
+        status.textContent = response.status === 429 ? 'Too many searches. Please try again in a minute.' : 'Search is unavailable. Please try again.';
+        return;
+      }
+      const data = await response.json();
+      if (activeRequest !== controller) return;
+      for (const participant of data.items) {
+        const item = document.createElement('li');
+        const details = document.createElement('dl');
+        for (const [label, value] of [['Runner name', participant.name], ['T-shirt printing name', participant.tshirt_name], ['Mobile number (+91)', participant.phone]]) {
+          const term = document.createElement('dt');
+          term.textContent = label;
+          const description = document.createElement('dd');
+          description.setAttribute('data-i18n-skip', '');
+          description.textContent = value || '-';
+          details.append(term, description);
+        }
+        item.append(details);
+        results.append(item);
+      }
+      results.hidden = !data.items.length;
+      status.textContent = data.items.length ? 'Matching registrations' : 'No confirmed registration found for this mobile number.';
+    } catch {
+      if (activeRequest === controller) status.textContent = 'Search is unavailable. Please try again.';
+    } finally {
+      clearTimeout(timeout);
+      if (activeRequest === controller) {
+        submit.disabled = false;
+        form.setAttribute('aria-busy', 'false');
+        activeRequest = null;
+      }
+    }
+  });
+})();
+
+(() => {
   const form = document.getElementById('test-registration');
   const status = document.getElementById('test-payment-status');
   const submit = document.getElementById('test-pay');

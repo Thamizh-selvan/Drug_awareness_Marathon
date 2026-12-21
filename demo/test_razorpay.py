@@ -118,6 +118,60 @@ def register(client, **details):
     return response.json(), payload
 
 
+@pytest.mark.parametrize("payment_site", ["live"], indirect=True)
+def test_public_phone_search_exact_matching_and_minimal_results(payment_site):
+    client, gateway, _, _, database = payment_site
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        for index, (status, mode, method, phone) in enumerate([
+            ("CONFIRMED", "live", "razorpay", "+919000090000"),
+            ("PAID_CASH", "test", "cash", "+919000090000"),
+            ("PENDING", "live", "razorpay", "+919000090000"),
+            ("FAILED", "live", "razorpay", "+919000090000"),
+            ("REFUNDED", "live", "razorpay", "+919000090000"),
+            ("CONFIRMED", "test", "razorpay", "+919000090000"),
+            ("CONFIRMED", "live", "razorpay", "+919000090001"),
+        ]):
+            connection.execute(insert(entries).values(
+                id=str(uuid4()), owner_hash="other-session", request_key=str(uuid4()),
+                name=f"Runner {index}", tshirt_name=f"  Print {index}  ", phone=phone,
+                email="private@example.com", category="3k", shirt_size="36", amount_paise=25000,
+                currency="INR", status=status, payment_mode=mode, payment_method=method,
+                created_at=f"2026-12-19T00:00:0{index}",
+            ))
+    client.cookies.clear()
+    with patch("demo.razorpay_payments.datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2026, 12, 22, tzinfo=timezone.utc)
+        for phone in ("9000090000", "+919000090000"):
+            response = client.post("/api/registrations/search", json={"phone": phone})
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-store"
+            assert response.json() == {"items": [
+                {"name": f"Runner {index}", "tshirt_name": f"  Print {index}  ", "phone": "+919000090000"}
+                for index in range(2)
+            ]}
+    assert client.post("/api/registrations/search", json={"phone": "9000099999"}).json() == {"items": []}
+    for phone in ("AK260813", "260813", "90000", "Runner", "%", "1234567890", "919000090000", 9000090000):
+        assert client.post("/api/registrations/search", json={"phone": phone}).status_code == 422
+    assert client.post("/api/registrations/search", json={"phone": "9000090000", "name": "Runner"}).status_code == 422
+    assert client.post("/api/registrations/search", json={"phone": "9000090000"}, headers={"Origin": "https://other.example"}).status_code == 403
+    assert client.post("/api/registrations/search", json={"phone": "9000090000"}, headers={"X-Demo-Request": "0"}).status_code == 403
+    assert client.get("/api/registrations/search?phone=9000090000").status_code != 200
+    assert gateway.order.create.call_count == 0
+    engine.dispose()
+
+
+def test_public_phone_search_rate_limit(payment_site):
+    client, _, _, _, _ = payment_site
+    client.app.state.limiter.enabled = True
+    for _ in range(30):
+        assert client.post("/api/registrations/search", json={"phone": "9000099999"}).status_code == 200
+    response = client.post("/api/registrations/search", json={"phone": "9000099999"})
+    assert response.status_code == 429
+    assert response.headers["cache-control"] == "no-store"
+    assert client.get("/api/payments/config").status_code == 200
+
+
 def payment_event(order, kind="payment.captured", amount=25000):
     return {"event": kind, "payload": {"payment": {"entity": {"id": "pay_test_fixture", "order_id": order["checkout"]["order_id"], "amount": amount, "currency": "INR", "status": "failed" if kind == "payment.failed" else "captured"}}}}
 

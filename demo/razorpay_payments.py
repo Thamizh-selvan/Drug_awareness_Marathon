@@ -155,6 +155,11 @@ class Registration(ParticipantDetails):
     test_only: bool = Field(strict=True)
 
 
+class PhoneSearch(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    phone: str = Field(pattern=r"^(?:\+91)?[6-9][0-9]{9}$", max_length=13)
+
+
 def registration_availability(config):
     closes_at = config["registration"]["closes_at"]
     deadline = datetime.fromisoformat(closes_at)
@@ -223,6 +228,18 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
     @application.get("/api/payments/config")
     def payment_config():
         return {"enabled": enabled, "test_only": payment_mode != "live", "mode": payment_mode, "amount_paise": amounts["3k"], "amounts_paise": amounts, "currency": "INR", **registration_availability(config)}
+
+    @application.post("/api/registrations/search")
+    @limiter.shared_limit("30/minute", scope="public-phone-search")
+    def search_registrations(payload: PhoneSearch, request: Request):
+        phone = payload.phone if payload.phone.startswith("+91") else f"+91{payload.phone}"
+        with engine.connect() as connection:
+            rows = connection.execute(select(entries.c.name, entries.c.tshirt_name, entries.c.phone).where(
+                entries.c.phone == phone,
+                entries.c.status.in_(["CONFIRMED", "PAID_CASH"]),
+                (entries.c.payment_mode == payment_mode) | (entries.c.payment_method == "cash"),
+            ).order_by(entries.c.created_at, entries.c.id)).mappings().all()
+        return {"items": [dict(row) for row in rows]}
 
     @application.post("/api/registrations", status_code=201)
     @limiter.shared_limit("60/minute", scope="demo-writes")

@@ -30,6 +30,63 @@ async function acceptParticipantTerms(page) {
   await page.locator('#terms-accept').click();
 }
 
+for (const width of [360, 1440]) test(`Public phone search validates input and renders only matching details at ${width}px`, async ({ page }) => {
+  await useLivePages(page);
+  await page.setViewportSize({ width, height: 900 });
+  let requests = 0;
+  let outcome = 'found';
+  await page.route('**/api/registrations/search', route => {
+    requests++;
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().url()).not.toContain('9000090000');
+    expect(route.request().postDataJSON()).toEqual({ phone: '9000090000' });
+    return route.fulfill({ status: outcome === 'limited' ? 429 : 200, json: {
+      items: outcome === 'found' ? [
+        { name: '<img src=x onerror=alert(1)>', tshirt_name: '  Print Name  ', phone: '+919000090000' },
+        { name: 'Second Runner', tshirt_name: 'A'.repeat(120), phone: '+919000090000' }
+      ] : []
+    } });
+  });
+  await page.goto('/');
+  await page.locator('.search-registration-link').click();
+  const input = page.locator('#phone-search-input');
+  const submit = page.locator('#phone-search-submit');
+  const results = page.locator('#phone-search-results');
+  for (const value of ['AK260813', '90000', 'Runner name', '1234567890']) {
+    await input.fill(value);
+    await submit.click();
+    expect(await input.evaluate(element => element.checkValidity())).toBe(false);
+  }
+  expect(requests).toBe(0);
+  await input.fill('9000090000');
+  await input.press('Enter');
+  await expect(results.locator('li')).toHaveCount(2);
+  await expect(results.locator('dd').first()).toHaveText('<img src=x onerror=alert(1)>');
+  await expect(results.locator('img')).toHaveCount(0);
+  expect(await results.locator('dd').nth(1).textContent()).toBe('  Print Name  ');
+  await expect(results.locator('dd')).toHaveCount(6);
+  expect(await page.locator('#registration-search .inner').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await page.locator('#registration-search .inner').evaluate(element => element.getBoundingClientRect().right)).toBeLessThan(width * (width <= 800 ? 0.64 : 0.51));
+  await mkdir('artifacts/phone-search', { recursive: true });
+  await page.locator('#registration-search').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `artifacts/phone-search/results-${width}.png` });
+  await input.fill('9000090001');
+  await expect(results).toBeHidden();
+  await input.fill('9000090000');
+  outcome = 'empty';
+  await submit.click();
+  await expect(page.locator('#phone-search-status')).toHaveText('No confirmed registration found for this mobile number.');
+  outcome = 'limited';
+  await submit.click();
+  await expect(page.locator('#phone-search-status')).toHaveText('Too many searches. Please try again in a minute.');
+  await page.locator('#language-toggle').click();
+  await expect(page.locator('#phone-search-heading')).toHaveText('எனது பதிவைத் தேடுங்கள்');
+  await page.locator('#phone-search-clear').click();
+  await expect(input).toHaveValue('');
+  await expect(results).toBeHidden();
+  await expect(page.locator('#phone-search-status')).toBeEmpty();
+});
+
 async function fillParticipantRules(page) {
   await page.locator('[name="test-tshirt_name"]').fill('  Tamil Runner  ');
   await page.locator('[name="test-date_of_birth"]').fill('2000-01-01');
