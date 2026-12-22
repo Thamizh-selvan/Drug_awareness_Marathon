@@ -126,6 +126,7 @@
       `Date: ${eventDate}`,
       `Start: ${eventTime} IST`,
       `Venue: ${event.eventVenue}`,
+      ...(item.tshirt_printing_notice ? [item.tshirt_printing_notice] : []),
       'See you at the starting line!'
     ].join('\n');
     const url = new URL(`https://wa.me/${item.phone.replace(/^\+/, '')}`);

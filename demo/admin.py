@@ -28,6 +28,7 @@ from sqlalchemy import Column, Float, Integer, MetaData, String, Table, case, de
 
 from demo.razorpay_payments import ACKNOWLEDGEMENTS, POLICY_VERSION, ParticipantDetails, allocate_number, bibs, entries, jobs, numbers, race_day_age, refunds, validate_eligibility
 from demo.database import padded_number, serialize_writes
+from demo.confirmations import tshirt_printing_notice
 
 admin_metadata = MetaData()
 sessions = Table(
@@ -539,6 +540,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
     def award_details(row):
         reason = deletion_blocked_reason(row)
         result = {**row, "race_day_age": None, "competitive_prize_eligible": None, "total_paid_paise": row["amount_paise"] + row["upgrade_cash_paise"], "can_delete": not reason, "deletion_blocked_reason": reason}
+        result["tshirt_printing_notice"] = tshirt_printing_notice(config, row)
         if row["date_of_birth"]:
             age = race_day_age(row["date_of_birth"], config)
             category = next(item for item in config["categories"] if item["id"] == row["category"])

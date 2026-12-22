@@ -44,6 +44,21 @@ def test_admin_cash_registration_remains_open_after_public_cutoff(admin_site):
         assert response.json()["participants"][0]["registration_number"]
 
 
+@pytest.mark.parametrize("created,affected", [(datetime(2026, 12, 22, 18, 29, 59, tzinfo=timezone.utc), False), (datetime(2026, 12, 22, 18, 30, tzinfo=timezone.utc), True), (datetime(2026, 12, 23), True)])
+def test_cash_printing_notice_uses_registration_date(admin_site, created, affected):
+    client, password, _ = admin_site
+    client.headers["X-Admin-CSRF"] = client.post("/api/admin/login", json={"password": password}).json()["csrf"]
+    with patch("demo.admin.datetime", wraps=datetime) as clock:
+        clock.now.return_value = created
+        response = client.post("/api/admin/cash-registrations", json=cash_payload())
+        assert response.status_code == 201
+    participant_id = response.json()["participants"][0]["id"]
+    participant = next(item for item in client.get("/api/admin/registrations").json()["items"] if item["id"] == participant_id)
+    assert bool(participant["tshirt_printing_notice"]) is affected
+    if affected:
+        assert "without personalised name printing" in participant["tshirt_printing_notice"]
+
+
 def test_event_day_lookup_and_independent_audited_statuses(admin_site):
     client, password, database = admin_site
     assert client.get("/api/organiser/event-day?number=0001").status_code == 401
@@ -618,7 +633,7 @@ def test_cash_batch_is_protected_atomic_and_idempotent(admin_site):
     assert "Registration number" in rows[0] and "Cash receipt reference" in rows[0]
     assert rows[1][rows[0].index("PIN code")] == "636109"
     assert rows[1][rows[0].index("T-shirt printing name")] == PARTICIPANT_RULES["tshirt_name"]
-    assert rows[1][rows[0].index("Rules version")] == "2026-12-02-r2"
+    assert rows[1][rows[0].index("Rules version")] == "2026-12-22-r3"
     workbook.close()
 
 

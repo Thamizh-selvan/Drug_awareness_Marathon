@@ -12,11 +12,11 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, 
 import razorpay
 from sqlalchemy import Boolean, Column, Index, Integer, LargeBinary, MetaData, String, Table, UniqueConstraint, func, insert, select, update
 
-from demo.confirmations import confirmation_pdf, confirmation_email, send_email
+from demo.confirmations import confirmation_pdf, confirmation_email, send_email, tshirt_printing_notice
 from demo.database import serialize_writes
 
 payment_metadata = MetaData()
-POLICY_VERSION = "2026-12-02-r2"
+POLICY_VERSION = "2026-12-22-r3"
 RESERVED_REGISTRATION_NUMBERS = frozenset({9, 23, 139})
 ACKNOWLEDGEMENTS = ("rules_acknowledged", "no_refund_acknowledged", "instagram_confirmed", "whatsapp_confirmed", "guardian_consent")
 numbers = Table("participant_numbers", payment_metadata,
@@ -161,12 +161,26 @@ class PhoneSearch(BaseModel):
 
 
 def registration_availability(config):
-    closes_at = config["registration"]["closes_at"]
-    deadline = datetime.fromisoformat(closes_at)
-    if deadline.tzinfo is None:
-        raise ValueError("Registration deadline must include a timezone.")
+    registration = config["registration"]
+    windows = [{"opens_at": None, "closes_at": registration["closes_at"]}]
+    if registration.get("reopening"):
+        windows.append(registration["reopening"])
     now = datetime.now(timezone.utc)
-    return {"registration_open": now < deadline, "closes_at": closes_at, "server_now": now.isoformat()}
+    for window in windows:
+        opens_at = window["opens_at"]
+        closes_at = window["closes_at"]
+        opening = datetime.fromisoformat(opens_at) if opens_at else None
+        deadline = datetime.fromisoformat(closes_at)
+        if deadline.tzinfo is None or (opening is not None and opening.tzinfo is None):
+            raise ValueError("Registration window must include a timezone.")
+        if opening is not None and opening >= deadline:
+            raise ValueError("Registration opening must precede its deadline.")
+        if now < deadline:
+            is_open = opening is None or now >= opening
+            return {"registration_open": is_open, "registration_scheduled": not is_open, "opens_at": opens_at, "closes_at": closes_at,
+                    "next_transition_at": closes_at if is_open else opens_at, "server_now": now.isoformat()}
+    return {"registration_open": False, "registration_scheduled": False, "opens_at": opens_at, "closes_at": closes_at,
+            "next_transition_at": None, "server_now": now.isoformat()}
 
 
 def install_payments(application, engine, config, origin, owner_hash, limiter):
@@ -187,6 +201,7 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
             number = connection.scalar(select(numbers.c.code).where(numbers.c.registration_id == entry["id"]))
         test_only = entry["payment_mode"] != "live"
         return {"id": entry["id"], "name": entry["name"], "category": entry["category"].upper(), "status": entry["status"], "test_only": test_only,
+            "tshirt_printing_notice": tshirt_printing_notice(config, entry),
                 "registration_number": number,
             "bib": (f"TEST-{entry['bib_number']:06d}" if test_only else number) if entry["bib_number"] else None,
                 "amount_paise": entry["amount_paise"], "currency": entry["currency"],

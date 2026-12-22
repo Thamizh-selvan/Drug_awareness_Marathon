@@ -404,7 +404,7 @@ test('admin records single and school cash entries and edits player details', as
       const payload = request.postDataJSON(); requests.push(payload);
       const added = payload.participants.map(participant => {
         const index = records.length + 1;
-        const record = { ...participant, policy_version: '2026-12-02-r2', id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, registration_number: `AK 26${String(index).padStart(4, '0')}`, revision: 1, group_name: payload.group_name, receipt_reference: payload.receipt_reference, source: 'cash', amount_paise: 25000, currency: 'INR', status: 'PAID_CASH', bib: null, created_at: '2026-12-01T00:00:00Z', refunded_paise: 0, email_status: 'not_applicable', pdf_ready: false };
+        const record = { ...participant, policy_version: '2026-12-22-r3', id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, registration_number: `AK 26${String(index).padStart(4, '0')}`, revision: 1, group_name: payload.group_name, receipt_reference: payload.receipt_reference, source: 'cash', amount_paise: 25000, currency: 'INR', status: 'PAID_CASH', bib: null, created_at: '2026-12-01T00:00:00Z', refunded_paise: 0, email_status: 'not_applicable', pdf_ready: false };
         records.push(record); return record;
       });
       return route.fulfill({ status: 201, json: { participants: added, total_paise: added.length * 25000, status: 'PAID_CASH' } });
@@ -513,9 +513,10 @@ test('admin BIB fallback is limited to paid cash and preserves existing bibs', a
 });
 
 test('admin paid cash WhatsApp drafts exclude private responses and opt-in filters show paid counts', async ({ page }) => {
+  const printingNotice = 'Due to the limited production time, registrations received from 23 December will include a T-shirt without personalised name printing. Thank you for your understanding.';
   const base = { source: 'cash', status: 'PAID_CASH', phone: '+919000090000', category: '3k', shirt_size: '36', amount_paise: 25000, currency: 'INR', email: 'private@example.com', date_of_birth: '2000-01-01', area_name: 'PRIVATE AREA', created_at: '2026-12-08T00:00:00Z', refunded_paise: 0 };
   const items = [
-    { ...base, id: 'cash-opt-in', name: 'Fictional & Runner', registration_number: 'AK 260010', is_differently_abled: true },
+    { ...base, id: 'cash-opt-in', name: 'Fictional & Runner', registration_number: 'AK 260010', is_differently_abled: true, created_at: '2026-12-23T07:30:00Z', tshirt_printing_notice: printingNotice },
     { ...base, id: 'legacy-cash', name: 'Legacy Runner', registration_number: 'AK 260011', is_differently_abled: null },
     { ...base, id: 'online', name: 'Online Runner', registration_number: 'AK 260012', source: 'razorpay', payment_mode: 'live', status: 'CONFIRMED', is_differently_abled: true },
     { ...base, id: 'pending', name: 'Pending Runner', registration_number: 'AK 260013', status: 'PENDING' },
@@ -539,6 +540,8 @@ test('admin paid cash WhatsApp drafts exclude private responses and opt-in filte
   const destination = new URL(await link.getAttribute('href'));
   expect(destination.origin + destination.pathname).toBe('https://wa.me/919000090000');
   const draft = destination.searchParams.get('text');
+  expect(draft).toContain(printingNotice);
+  expect(new URL(await page.locator('#registration-rows .cash-whatsapp').nth(1).getAttribute('href')).searchParams.get('text')).not.toContain(printingNotice);
   for (const text of ['Fictional & Runner', 'AK 260010', '3K', '250.00', '27 December 2026', '6:00 AM IST', 'Govt. Higher Secondary School']) expect(draft).toContain(text);
   expect(draft).not.toMatch(/differently|disabled|private@example|PRIVATE AREA|2000-01-01|csrf/i);
   await expect(link).toHaveAttribute('target', '_blank');
@@ -574,7 +577,7 @@ for (const source of ['cash', 'razorpay']) {
       registration_number: 'AK 260101', bib: source === 'cash' ? null : 'AK 260101', amount_paise: 25000,
       upgrade_cash_paise: 0, currency: 'INR', revision: 1, date_of_birth: '2000-01-01', prize_division: 'boys',
       email: 'preview@example.com', phone: '+919000090000', shirt_size: '36', area_name: 'Kalpaganur',
-      post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109', policy_version: '2026-12-02-r2',
+      post: 'Kalpaganur', taluk: 'Attur', district: 'Salem', pincode: '636109', policy_version: '2026-12-22-r3',
       rules_acknowledged: true, no_refund_acknowledged: true, instagram_confirmed: true, whatsapp_confirmed: true,
       guardian_consent: false, created_at: '2026-12-11T00:00:00Z', refunded_paise: 0
     };

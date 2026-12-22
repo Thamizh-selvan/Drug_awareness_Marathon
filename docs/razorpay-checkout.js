@@ -86,10 +86,12 @@
   let attempts = 0;
   let library;
   let ready = false;
+  let submitting = false;
   let statusRequest = 0;
   let paymentConfig;
   let closingTimer;
   let remainingAtSync = Infinity;
+  let openingAtSync = -Infinity;
   let syncedAt = performance.now();
   let registrationClosed = !document.getElementById('registration-closed').hidden;
   function closeRegistration() {
@@ -100,21 +102,40 @@
     if (terms.open) terms.close();
     document.querySelectorAll('[data-registration-open]').forEach(element => { element.hidden = true; });
     document.querySelectorAll('[data-registration-closed]').forEach(element => { element.hidden = false; });
+    const scheduled = openingAtSync > performance.now() - syncedAt;
+    document.querySelectorAll('[data-registration-scheduled]').forEach(element => { element.hidden = !scheduled; });
+    document.querySelectorAll('[data-registration-ended]').forEach(element => { element.hidden = scheduled; });
   }
   function checkDeadline() {
     clearTimeout(closingTimer);
     const remaining = remainingAtSync - (performance.now() - syncedAt);
     if (registrationClosed || remaining <= 0) closeRegistration();
-    else if (Number.isFinite(remaining)) closingTimer = setTimeout(checkDeadline, Math.min(remaining, 2147483647));
+    if (registrationClosed && remaining > 0 && Number.isFinite(openingAtSync)) {
+      closingTimer = setTimeout(refreshAvailability, Math.max(100, Math.min(openingAtSync - (performance.now() - syncedAt) + 100, 2147483647)));
+    } else if (!registrationClosed && Number.isFinite(remaining)) closingTimer = setTimeout(checkDeadline, Math.min(remaining, 2147483647));
     return registrationClosed;
   }
   function applyAvailability(config) {
+    if ((config.test_only === false) !== livePage) throw new Error('Payment mode changed. Reload this page.');
     if (config.closes_at && config.server_now) {
       remainingAtSync = Date.parse(config.closes_at) - Date.parse(config.server_now);
+      openingAtSync = config.opens_at ? Date.parse(config.opens_at) - Date.parse(config.server_now) : -Infinity;
       syncedAt = performance.now();
     }
-    if (config.registration_open === false) registrationClosed = true;
+    registrationClosed = config.registration_open === false;
+    paymentConfig = config;
+    if (!registrationClosed) {
+      document.querySelectorAll('[data-registration-open]').forEach(element => { element.hidden = false; });
+      document.querySelectorAll('[data-registration-closed], [data-registration-scheduled], [data-registration-ended]').forEach(element => { element.hidden = true; });
+      ready = config.enabled; submit.disabled = !ready || submitting; status.hidden = false;
+      if (!registrationId) status.textContent = livePage ? 'Registration payment through Razorpay.' : 'Razorpay TEST mode. No real payment or valid race entry.';
+      updateAmount();
+    }
     checkDeadline();
+  }
+  async function refreshAvailability() {
+    try { applyAvailability(await api('/api/payments/config')); }
+    catch { closingTimer = setTimeout(refreshAvailability, 30000); }
   }
   const ticker = document.getElementById('registration-ticker');
   const tickerToggle = document.getElementById('ticker-toggle');
@@ -151,6 +172,9 @@
   const quoteChoices = new Map();
   const celebrated = new Set();
   function showSuccess(result, identifier) {
+    const printingNotice = document.getElementById('success-printing-notice');
+    printingNotice.textContent = result.tshirt_printing_notice || '';
+    printingNotice.hidden = !result.tshirt_printing_notice;
     document.getElementById('success-shirt-number').textContent = result.registration_number || '';
     document.querySelector('.success-number').hidden = !result.registration_number;
     if (!quoteChoices.has(identifier)) {
@@ -290,9 +314,9 @@
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (checkDeadline()) return;
-    if (!ready || !form.reportValidity()) return;
+    if (!ready || submitting || !form.reportValidity()) return;
     if (terms.open) terms.close();
-    submit.disabled = true; confirmation.hidden = true;
+    submitting = true; submit.disabled = true; confirmation.hidden = true;
     clearTimeout(timer); statusRequest++;
     document.getElementById('test-new').disabled = true;
     localStorage.setItem(`${storagePrefix}-request-key`, requestKey);
@@ -347,7 +371,7 @@
       if (error.code === 'registration_closed') closeRegistration();
       status.textContent = error.message;
     }
-    finally { submit.disabled = !ready; document.getElementById('test-new').disabled = false; }
+    finally { submitting = false; submit.disabled = !ready; document.getElementById('test-new').disabled = false; }
   });
   refresh.addEventListener('click', () => { attempts = 0; checkStatus(); });
   document.getElementById('test-new').addEventListener('click', () => {

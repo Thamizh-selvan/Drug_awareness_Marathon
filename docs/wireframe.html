@@ -426,8 +426,10 @@
         <div class="registration-ticker" id="registration-ticker" aria-label="Registration announcement">
           <div class="ticker-window"><div class="ticker-track">
             {% for repeat in range(2) %}<div class="ticker-copy" {% if repeat %}aria-hidden="true"{% endif %}>
-              <span data-registration-open {% if not registration_state.registration_open %}hidden{% endif %}>Registration closes Monday, 21 December 2026 at 7:22 PM IST.</span>
-              <span data-registration-closed {% if registration_state.registration_open %}hidden{% endif %}>Registration is closed. Please contact the organisers directly.</span>
+              <span data-registration-scheduled {% if not registration_state.registration_scheduled %}hidden{% endif %}>Registration reopens on Wednesday, 23 December 2026, from 1:00 PM to 7:00 PM IST.</span>
+              <span data-registration-open {% if not registration_state.registration_open %}hidden{% endif %}>Registration closes Wednesday, 23 December 2026 at 7:00 PM IST.</span>
+              <span data-registration-ended {% if registration_state.registration_open or registration_state.registration_scheduled %}hidden{% endif %}>Registration is closed. Please contact the organisers directly.</span>
+              <span>{{ data.registration.tshirt_personalisation.notice }}</span>
               <a href="{{ organiser.whatsapp_channel_url }}" target="_blank" rel="noopener noreferrer" {% if repeat %}tabindex="-1"{% endif %}>Join our WhatsApp channel for event updates.</a>
             </div>{% endfor %}
           </div></div>
@@ -514,12 +516,16 @@
       <section id="test-checkout"><div class="inner">
         <h2 data-registration-open {% if not registration_state.registration_open %}hidden{% endif %}>{{ 'Race registration' if live_payments else 'Razorpay test checkout' }}</h2><p class="status" data-registration-open {% if not registration_state.registration_open %}hidden{% endif %}>{{ 'Registration fee:' if live_payments else 'Test mode only. Use fictional details. No real payment or valid race entry. Category amount:' }} <strong id="test-amount">--</strong>.</p>
         <div id="registration-closed" data-registration-closed {% if registration_state.registration_open %}hidden{% endif %} role="status">
-          <h3>Registration closed</h3><p>Registration is closed. Please contact the organisers directly.</p>
+          <h3>Registration closed</h3>
+          <p data-registration-scheduled {% if not registration_state.registration_scheduled %}hidden{% endif %}>Registration reopens on Wednesday, 23 December 2026, from 1:00 PM to 7:00 PM IST.</p>
+          <p data-registration-ended {% if registration_state.registration_scheduled %}hidden{% endif %}>Registration is closed. Please contact the organisers directly.</p>
+          <p>{{ data.registration.tshirt_personalisation.notice }}</p>
           <div class="compact-contacts" aria-label="Registration enquiries">{% for contact in contacts %}<a href="tel:{{ contact.phone }}">{{ contact.name_en }} · {{ contact.display_phone }}</a>{% endfor %}</div>
           <a href="{{ organiser.whatsapp_channel_url }}" target="_blank" rel="noopener noreferrer">Join WhatsApp channel</a>
         </div>
         <form id="test-registration" data-registration-open {% if not registration_state.registration_open %}hidden{% endif %} data-event-date="{{ event.date }}"><label class="field">{{ 'Runner name' if live_payments else 'Test runner name' }}<input name="test-name" required minlength="2" maxlength="120" autocomplete="off"></label>
           <label class="field">T-shirt printing name<input name="test-tshirt_name" required maxlength="120" autocomplete="off" spellcheck="false" aria-describedby="printing-name-review"></label>
+          <p id="registration-printing-notice">{{ data.registration.tshirt_personalisation.notice }}</p>
           <p id="printing-name-review">Printing name: <output id="printing-name-preview" class="printing-name"></output></p>
           <label class="field">Date of birth<input name="test-date_of_birth" type="date" required autocomplete="off"></label>
           <label class="demo-consent"><input name="test-is_differently_abled" type="checkbox"><span>I am differently abled and consent to sharing this for special-prize planning (optional).</span></label>
@@ -551,6 +557,7 @@
         <div id="test-confirmation" hidden tabindex="-1" aria-labelledby="success-heading">
           <h3 id="success-heading">{{ 'Payment successful. You are in!' if live_payments else 'Test payment successful.' }}</h3>
           <p>{{ 'Payment and race registration confirmed. Event rules and eligibility verification apply.' if live_payments else 'Confirmed TEST payment. This bib is not valid for race entry.' }}</p>
+          <p id="success-printing-notice" hidden></p>
           <p class="success-number"><span>T-shirt number</span><strong id="success-shirt-number" data-i18n-skip></strong></p>
           <p><span>Race bib</span>: <span id="test-bib-number" data-i18n-skip></span></p>
           <blockquote id="success-quote"></blockquote>

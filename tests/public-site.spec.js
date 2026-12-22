@@ -177,6 +177,49 @@ for (const reducedMotion of ['no-preference', 'reduce']) test(`Registration tick
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 });
 
+for (const width of [360, 1440]) test(`Registration reopening and printing notice at ${width}px`, async ({ page }) => {
+  await useLivePages(page);
+  await page.setViewportSize({ width, height: 1000 });
+  await page.clock.install();
+  let opened = false;
+  let requests = 0;
+  const notice = 'Due to the limited production time, registrations received from 23 December will include a T-shirt without personalised name printing. Thank you for your understanding.';
+  await page.route('**/api/payments/config', route => {
+    requests++;
+    return route.fulfill({ json: { enabled: true, test_only: false, mode: 'live', amounts_paise: { '3k': 25000, '7k': 30000 }, currency: 'INR', registration_open: opened, opens_at: '2026-12-23T13:00:00+05:30', closes_at: '2026-12-23T19:00:00+05:30', server_now: opened ? '2026-12-23T07:30:00Z' : '2026-12-23T07:29:00Z' } });
+  });
+  await page.goto('/');
+  await expect(page.locator('#test-registration')).toBeHidden();
+  await expect(page.locator('#registration-closed [data-registration-scheduled]')).toBeVisible();
+  await expect(page.locator('.ticker-copy').first()).toContainText(notice);
+  await page.locator('#official-updates').scrollIntoViewIfNeeded();
+  await mkdir('artifacts/reopening', { recursive: true });
+  await page.screenshot({ path: `artifacts/reopening/scheduled-${width}.png` });
+  opened = true;
+  await page.clock.fastForward(60200);
+  await expect(page.locator('#test-registration')).toBeVisible();
+  await expect(page.locator('#test-pay')).toBeEnabled();
+  expect(requests).toBeGreaterThan(1);
+  await expect(page.locator('#registration-closed')).toBeHidden();
+  await expect(page.locator('#registration-printing-notice')).toHaveText(notice);
+  await page.locator('#test-checkout').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `artifacts/reopening/open-${width}.png` });
+  await page.clock.fastForward(6 * 60 * 60 * 1000);
+  await expect(page.locator('#test-registration')).toBeHidden();
+  await expect(page.locator('#test-pay')).toBeDisabled();
+  await expect(page.locator('#registration-closed [data-registration-ended]')).toBeVisible();
+  await page.evaluate(() => localStorage.setItem('live-registration-id', 'reopened-paid-fixture'));
+  await page.route('**/api/registrations/reopened-paid-fixture', route => route.fulfill({ json: { id: 'reopened-paid-fixture', test_only: false, status: 'CONFIRMED', registration_number: 'AK 261500', bib: 'AK 261500', pdf_ready: true, email_status: 'disabled', tshirt_printing_notice: notice } }));
+  await page.reload();
+  await expect(page.locator('#success-printing-notice')).toBeVisible();
+  await expect(page.locator('#success-printing-notice')).toHaveText(notice);
+  await page.locator('#language-toggle').click();
+  await expect(page.locator('#success-printing-notice')).toContainText('தனிப்பட்ட பெயரை அச்சிட இயலாது');
+  await page.locator('#test-confirmation').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `artifacts/reopening/success-${width}-ta.png` });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 for (const width of [360, 1440]) test(`Registration cutoff closes an open page and displays organiser contacts at ${width}px`, async ({ page }) => {
   await useLivePages(page);
   await page.setViewportSize({ width, height: 1000 });
@@ -191,7 +234,7 @@ for (const width of [360, 1440]) test(`Registration cutoff closes an open page a
   await page.goto('/');
   await expect(page.locator('#test-pay')).toBeEnabled();
   await expect(page.locator('#registration-closed')).toBeHidden();
-  await expect(page.locator('.ticker-copy').first()).toContainText('Monday, 21 December 2026 at 7:22 PM IST');
+  await expect(page.locator('.ticker-copy').first()).toContainText('Wednesday, 23 December 2026 at 7:00 PM IST');
   await expect(page.locator('.ticker-copy').first().locator('a')).toHaveAttribute('href', 'https://whatsapp.com/channel/0029VbEFGYQ1XqubJbDyAC21');
   await page.locator('#ticker-toggle').click();
   await expect(page.locator('.ticker-track')).toHaveCSS('animation-play-state', 'paused');
@@ -936,7 +979,8 @@ test('capture branded views and check both routes at mobile and desktop sizes', 
     await expect(page.locator('#prizes')).toContainText('INR 3,500');
     await expect(page.locator('#prizes')).toContainText('INR 7,000');
     await expect(page.locator('#rules')).toContainText('Sundaram Hospital');
-    await expect(page.locator('#rules')).toContainText('no overall participant limit');
+    await expect(page.locator('#rules')).toContainText('Wednesday, 23 December 2026, from 1:00 PM to 7:00 PM IST');
+    await expect(page.locator('#rules')).toContainText('without personalised name printing');
     for (const section of ['prizes', 'rules']) await page.locator(`#${section}`).screenshot({ path: `${directory}/${section}.png`, style: '.track { visibility: hidden; }' });
     await page.locator('#medal').scrollIntoViewIfNeeded();
     await expect(page.locator('#medal picture img')).toBeVisible();

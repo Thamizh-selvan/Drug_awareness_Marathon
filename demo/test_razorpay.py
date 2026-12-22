@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, func, insert, select
 
 from demo.app import create_app
 from demo.database import serialize_writes
-from demo.razorpay_payments import allocate_number, bibs, entries, numbers
+from demo.razorpay_payments import allocate_number, bibs, entries, jobs, numbers
 
 ADDRESS = {"area_name": "Kalpaganur", "post": "Kalpaganur", "taluk": "Attur", "district": "Salem", "pincode": "636109"}
 PARTICIPANT_RULES = {"tshirt_name": "  Runner  Name  ", "date_of_birth": "2000-01-01", "prize_division": "girls", "rules_acknowledged": True, "no_refund_acknowledged": True, "instagram_confirmed": True, "whatsapp_confirmed": True, "guardian_consent": False}
@@ -192,7 +192,8 @@ def test_registration_cutoff_preserves_existing_payment_confirmation(payment_sit
         clock.now.return_value = datetime(2026, 12, 21, 13, 52, tzinfo=timezone.utc)
         settings = client.get("/api/payments/config").json()
         assert settings["registration_open"] is False
-        assert settings["closes_at"] == "2026-12-21T19:22:00+05:30"
+        assert settings["opens_at"] == "2026-12-23T13:00:00+05:30"
+        assert settings["closes_at"] == "2026-12-23T19:00:00+05:30"
         closed_page = client.get("/")
         assert closed_page.status_code == 200
         assert 'id="test-registration" data-registration-open hidden' in closed_page.text
@@ -217,12 +218,55 @@ def test_registration_cutoff_preserves_existing_payment_confirmation(payment_sit
 
 
 @pytest.mark.parametrize("payment_site", ["live"], indirect=True)
+@pytest.mark.parametrize("hour,minute,second,is_open", [
+    (7, 29, 59, False), (7, 30, 0, True), (13, 29, 59, True), (13, 30, 0, False),
+])
+def test_registration_reopening_boundaries(payment_site, hour, minute, second, is_open):
+    client, gateway, _, _, _ = payment_site
+    with patch("demo.razorpay_payments.datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2026, 12, 23, hour, minute, second, tzinfo=timezone.utc)
+        settings = client.get("/api/payments/config").json()
+        assert settings["registration_open"] is is_open
+        assert settings["opens_at"] == "2026-12-23T13:00:00+05:30"
+        assert settings["closes_at"] == "2026-12-23T19:00:00+05:30"
+        if is_open:
+            register(client)
+        else:
+            payload = {"name": "Runner", "email": "runner@example.com", "phone": "+919000090000", **ADDRESS, **PARTICIPANT_RULES, "category": "3k", "shirt_size": "36", "request_key": str(uuid4()), "test_only": False}
+            assert client.post("/api/registrations", json=payload).status_code == 403
+        assert gateway.order.create.call_count == int(is_open)
+
+
+@pytest.mark.parametrize("payment_site", ["live"], indirect=True)
+def test_reopened_registration_printing_notice_in_success_pdf_and_email(payment_site):
+    client, _, secret, _, database = payment_site
+    with patch("demo.razorpay_payments.datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2026, 12, 23, 7, 30, tzinfo=timezone.utc)
+        order, _ = register(client)
+        assert "without personalised name printing" in order["tshirt_printing_notice"]
+        clock.now.return_value = datetime(2026, 12, 24, tzinfo=timezone.utc)
+        assert deliver(client, secret, payment_event(order)).status_code == 200
+        confirmed = client.get(f"/api/registrations/{order['id']}").json()
+        assert confirmed["tshirt_printing_notice"] == order["tshirt_printing_notice"]
+        pdf = pypdfium2.PdfDocument(client.get(f"/api/registrations/{order['id']}/bib.pdf").content)
+        text = " ".join(pdf[0].get_textpage().get_text_range().split())
+        assert "without personalised name printing" in text
+        assert "Thank you for your understanding." in text
+        pdf.close()
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        assert order["tshirt_printing_notice"] in connection.scalar(select(jobs.c.email_html).where(jobs.c.registration_id == order["id"]))
+    engine.dispose()
+
+
+@pytest.mark.parametrize("payment_site", ["live"], indirect=True)
 def test_live_registration_requires_capture_and_preserves_numbers(payment_site):
     client, gateway, secret, _, _ = payment_site
     assert client.post('/api/demo/registrations', json={}).status_code == 404
     assert client.get('/api/demo/config').status_code == 200
     assert client.get("/api/payments/config").json()["test_only"] is False
     order, payload = register(client)
+    assert order["tshirt_printing_notice"] is None
     assert order["test_only"] is False and order["bib"] is None
     assert order["registration_number"] is None
     assert client.post("/api/registrations", json={**payload, "test_only": True}).status_code == 422
@@ -391,7 +435,7 @@ def test_address_is_required_stored_and_bound_to_request(payment_site):
         stored = connection.execute(select(entries).where(entries.c.id == order["id"])).mappings().one()
         assert {field: stored[field] for field in ADDRESS} == ADDRESS
         assert {field: stored[field] for field in PARTICIPANT_RULES} == PARTICIPANT_RULES
-        assert stored["policy_version"] == "2026-12-02-r2" and stored["policy_accepted_at"]
+        assert stored["policy_version"] == "2026-12-22-r3" and stored["policy_accepted_at"]
     engine.dispose()
     for field in ADDRESS:
         missing = {key: value for key, value in payload.items() if key != field}
