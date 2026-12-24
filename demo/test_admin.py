@@ -138,9 +138,38 @@ def test_event_day_requires_paid_real_entry_and_issued_number(admin_site, status
     client.headers["X-Organiser-CSRF"] = session["csrf"]
     result = client.get("/api/organiser/event-day?number=0813").json()
     assert len(result["items"]) == int(eligible)
+    assert len(client.get("/api/organiser/event-day", params={"phone": "9000090000"}).json()["items"]) == int(eligible)
     assert result["totals"]["participants"] == int(eligible)
     response = client.patch(f"/api/organiser/event-day/{identifier}", json={"revision": 0, "registration_revision": 1, "tshirt_given": False, "goodies_given": True, "attended": False})
     assert response.status_code == (200 if eligible else 404)
+    engine.dispose()
+
+
+def test_organiser_phone_lookup_returns_all_exact_matches(admin_site):
+    client, _, database = admin_site
+    endpoint = "/api/organiser/event-day"
+    assert client.get(endpoint, params={"phone": "9000090000"}).status_code == 401
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        for index, phone in enumerate(["+919000090000", "9000090000", "+919000090001"]):
+            identifier = str(uuid4())
+            connection.execute(insert(entries).values(id=identifier, owner_hash="phone-fixture", request_key=str(uuid4()), name=f"Runner {index}", tshirt_name=f"  Print {index}  ", email="event@example.com", phone=phone, category="3k", shirt_size="36", amount_paise=25000, currency="INR", status="CONFIRMED", payment_mode="live", created_at="2026-12-23T08:00:00+00:00"))
+            connection.execute(insert(numbers).values(registration_id=identifier, code=f"AK 26081{index}"))
+    assert client.post("/api/organiser/login", json={"password": ORGANISER_TEST_PASSWORD}).status_code == 200
+    for phone in ("9000090000", "+919000090000"):
+        response = client.get(endpoint, params={"phone": phone})
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store, private"
+        result = response.json()
+        assert result["total"] == 2 and result["totals"]["participants"] == 3
+        assert [(item["registration_number"], item["name"], item["tshirt_name"]) for item in result["items"]] == [(f"AK 26081{index}", f"Runner {index}", f"  Print {index}  ") for index in range(2)]
+    assert client.get(endpoint, params={"phone": "9000090000", "number": "0811"}).json()["total"] == 1
+    assert client.get(endpoint, params={"phone": "9000090000", "category": "7k"}).json()["total"] == 0
+    assert client.get(endpoint, params={"phone": "9000090000", "tshirt": "given"}).json()["total"] == 0
+    assert client.get(endpoint, params={"phone": "9000090000", "page_size": 1, "page": 2}).json()["items"][0]["name"] == "Runner 1"
+    assert client.get(endpoint, params={"phone": "9000099999"}).json()["items"] == []
+    for phone in ("90000", "90000900000", "1234567890", "919000090000", "%", "Runner", ""):
+        assert client.get(endpoint, params={"phone": phone}).status_code == 422
     engine.dispose()
 
 

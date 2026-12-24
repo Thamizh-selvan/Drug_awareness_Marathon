@@ -1,6 +1,68 @@
 import { test, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 
+for (const width of [390, 1440]) test(`organiser mobile lookup shows numbers and both names at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 1000 });
+  const participants = Array.from({ length: 3 }, (_, index) => ({ id: `phone-${index}`, registration_number: `AK 26081${index}`, name: `Participant ${index}`, tshirt_name: `  <b>Print ${index}</b>  `, phone: index < 2 ? '+919000090000' : '+919000090001', category: '3k', shirt_size: '36', revision: 0, registration_revision: 1, tshirt_given: false, goodies_given: false, attended: false }));
+  let searches = 0;
+  let expired = false;
+  await page.route('**/api/organiser/**', route => {
+    const url = new URL(route.request().url());
+    if (expired) return route.fulfill({ status: 401, json: { detail: 'Organiser sign-in required.' } });
+    if (url.pathname.endsWith('/session')) return route.fulfill({ json: { csrf: 'phone-fixture', idle_seconds: 900 } });
+    searches++;
+    const phone = url.searchParams.get('phone');
+    expect(phone).not.toBe('');
+    const items = participants.filter(item => (!phone || item.phone.slice(-10) === phone.slice(-10)) && url.searchParams.get('tshirt') !== 'given');
+    return route.fulfill({ json: { items, total: items.length, page_size: 25, totals: { participants: 3, tshirt_given: 0, goodies_given: 0, attended: 0 }, pending: { tshirt_given: 3, goodies_given: 3, attended: 3 } } });
+  });
+  await page.goto('/organiser');
+  await expect(page.locator('#event-rows tr')).toHaveCount(3);
+  const initialSearches = searches;
+  await page.getByLabel('Mobile number', { exact: true }).fill('90000');
+  await page.locator('#event-find').click();
+  expect(searches).toBe(initialSearches);
+  await page.locator('#event-phone').fill('9000090000');
+  await page.locator('#event-phone').press('Enter');
+  await expect(page.locator('#event-rows tr')).toHaveCount(2);
+  await expect(page.locator('#event-participant')).toBeHidden();
+  for (const [index, participant] of participants.slice(0, 2).entries()) {
+    const row = page.locator('#event-rows tr').nth(index);
+    for (const text of [participant.registration_number, participant.name, participant.tshirt_name.trim()]) await expect(row).toContainText(text);
+    await expect(row.locator('b')).toHaveCount(0);
+  }
+  await mkdir('artifacts/event-day', { recursive: true });
+  await page.screenshot({ path: `artifacts/event-day/phone-${width}.png`, fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('checkbox', { name: 'T-shirt given for AK 260810', exact: true }).check();
+  await expect(page.locator('#event-phone')).toBeDisabled();
+  await page.getByRole('button', { name: 'Cancel changes for AK 260810', exact: true }).click();
+  await expect(page.locator('#event-phone')).toBeEnabled();
+  await page.getByRole('button', { name: 'Open AK 260810', exact: true }).click();
+  await expect(page.locator('#event-participant')).toBeVisible();
+  await page.locator('#event-phone').fill('+919000090001');
+  await expect(page.locator('#event-participant')).toBeHidden();
+  await expect(page.locator('#event-rows')).toBeEmpty();
+  await page.locator('#event-find').click();
+  await expect(page.locator('#event-participant-number')).toHaveText('AK 260812');
+  await expect(page.locator('#event-participant-details')).toContainText('Participant 2');
+  await expect(page.locator('#event-participant-details')).toContainText('<b>Print 2</b>');
+  await page.locator('[name="tshirt"]').selectOption('given');
+  await expect(page.locator('#event-empty')).toBeVisible();
+  await page.locator('#event-next').click();
+  await expect(page.locator('#event-phone')).toHaveValue('');
+  await expect(page.locator('#event-rows tr')).toHaveCount(3);
+  await page.locator('#event-phone').fill('9000099999');
+  await page.locator('#event-find').click();
+  await expect(page.locator('#event-empty')).toBeVisible();
+  expired = true;
+  await page.locator('#event-phone').fill('9000090000');
+  await page.locator('#event-find').click();
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#event-phone')).toHaveValue('');
+  await expect(page.locator('#event-rows')).toBeEmpty();
+});
+
 for (const width of [390, 1440]) test(`organiser event day filters independent statuses and clears private data at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 });
   let expired = false; let conflict = false; let saves = 0; let searches = 0;

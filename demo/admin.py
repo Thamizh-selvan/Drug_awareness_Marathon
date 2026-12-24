@@ -379,6 +379,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
     @application.get("/api/organiser/event-day")
     def event_day_lookup(
         number: str | None = Query(None, pattern=r"^[0-9]{4}$"),
+        phone: str | None = Query(None, pattern=r"^(?:\+91)?[6-9][0-9]{9}$"),
         category: Literal["all", "3k", "7k"] = "all",
         tshirt: Literal["all", "given", "pending"] = "all",
         goodies: Literal["all", "given", "pending"] = "all",
@@ -401,6 +402,9 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                     statement = statement.where(column.is_(None) if value == "pending" else column.is_not(None))
             if number is not None:
                 statement = statement.where(func.replace(event_records.c.registration_number, " ", "") == f"AK26{number}")
+            if phone is not None:
+                mobile = phone[-10:]
+                statement = statement.where(event_records.c.phone.in_([mobile, f"+91{mobile}"]))
             total = connection.scalar(select(func.count()).select_from(statement.subquery()))
             rows = connection.execute(statement.order_by(event_records.c.registration_number, event_records.c.id).offset((page - 1) * page_size).limit(page_size)).mappings().all()
         pending = {field: totals["participants"] - totals[field] for field in ("tshirt_given", "goodies_given", "attended")}

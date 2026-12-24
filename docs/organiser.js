@@ -97,7 +97,7 @@
     for (const field of fields) document.getElementById(`event-pending-${field}`).textContent = result.pending[field];
     for (const [index, item] of items.entries()) {
       const row = document.createElement('tr'); row.dataset.index = index;
-      for (const value of [`${item.registration_number}\n${item.name}`, `${item.category.toUpperCase()} / ${item.shirt_size}`]) {
+      for (const value of [`${item.registration_number}\n${item.name}\nT-shirt name: ${item.tshirt_name || '-'}`, `${item.category.toUpperCase()} / ${item.shirt_size}`]) {
         const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
       }
       for (const field of fields) {
@@ -133,6 +133,7 @@
     clearParticipant(); rows.replaceChildren(); items = []; message('Loading participants...');
     const params = new URLSearchParams(new FormData(search));
     if (!params.get('number')) params.delete('number');
+    if (!params.get('phone')) params.delete('phone');
     params.set('page', page); params.set('page_size', '25');
     try {
       const result = await api(`event-day?${params}`, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]) });
@@ -140,7 +141,7 @@
       if (page > 1 && !result.items.length) { page = 1; return load({ saved, inline }); }
       render(result);
       if (saved && !inline) showParticipant(saved);
-      else if (!inline && params.has('number') && items.length === 1) showParticipant(items[0]);
+      else if (!inline && (params.has('number') || params.has('phone')) && items.length === 1) showParticipant(items[0]);
       message(saved ? `Saved for ${saved.registration_number}.` : items.length ? '' : 'No confirmed participants match these filters.');
       return true;
     } catch (error) {
@@ -166,7 +167,7 @@
   });
   search.addEventListener('submit', event => { event.preventDefault(); if (!saving && search.reportValidity()) { page = 1; load(); } });
   search.addEventListener('change', event => { if (!saving && event.target.tagName === 'SELECT' && search.reportValidity()) { page = 1; load(); } });
-  document.getElementById('event-number').addEventListener('input', () => { sequence++; request?.abort(); clearParticipant(); rows.replaceChildren(); items = []; message(''); });
+  for (const identifier of ['event-number', 'event-phone']) document.getElementById(identifier).addEventListener('input', () => { sequence++; request?.abort(); clearParticipant(); rows.replaceChildren(); items = []; message(''); });
   search.addEventListener('reset', event => {
     if (saving) { event.preventDefault(); return; }
     setTimeout(() => { if (csrf) { page = 1; load(); document.getElementById('event-number').focus(); } }, 0);
