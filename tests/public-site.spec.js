@@ -42,8 +42,8 @@ for (const width of [360, 1440]) test(`Public phone search validates input and r
     expect(route.request().postDataJSON()).toEqual({ phone: '9000090000' });
     return route.fulfill({ status: outcome === 'limited' ? 429 : 200, json: {
       items: outcome === 'found' ? [
-        { name: '<img src=x onerror=alert(1)>', tshirt_name: '  Print Name  ', phone: '+919000090000' },
-        { name: 'Second Runner', tshirt_name: 'A'.repeat(120), phone: '+919000090000' }
+        { name: '<img src=x onerror=alert(1)>', tshirt_name: '  Print Name  ', phone: '+919000090000', registration_number: 'AK 260813' },
+        { name: 'Second Runner', tshirt_name: 'A'.repeat(120), phone: '+919000090000', registration_number: null }
       ] : []
     } });
   });
@@ -64,12 +64,21 @@ for (const width of [360, 1440]) test(`Public phone search validates input and r
   await expect(results.locator('dd').first()).toHaveText('<img src=x onerror=alert(1)>');
   await expect(results.locator('img')).toHaveCount(0);
   expect(await results.locator('dd').nth(1).textContent()).toBe('  Print Name  ');
-  await expect(results.locator('dd')).toHaveCount(6);
+  await expect(results.locator('dd')).toHaveCount(8);
+  await expect(results.locator('dt').filter({ hasText: /^T-shirt number$/ })).toHaveCount(2);
+  await expect(results.locator('dd').nth(2)).toHaveText('AK 260813');
+  await expect(results.locator('dd').nth(6)).toHaveText('-');
   expect(await page.locator('#registration-search .inner').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.locator('#registration-search .inner').evaluate(element => element.getBoundingClientRect().right)).toBeLessThan(width * (width <= 800 ? 0.64 : 0.51));
   await mkdir('artifacts/phone-search', { recursive: true });
   await page.locator('#registration-search').scrollIntoViewIfNeeded();
   await page.screenshot({ path: `artifacts/phone-search/results-${width}.png` });
+  await page.locator('#language-toggle').click();
+  await expect(results.locator('dt').filter({ hasText: 'டி-சர்ட் எண்' })).toHaveCount(2);
+  await expect(results.locator('dd').nth(2)).toHaveText('AK 260813');
+  expect(await page.locator('#registration-search .inner').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await results.screenshot({ path: `artifacts/phone-search/results-${width}-ta.png` });
+  await page.locator('#language-toggle').click();
   await input.fill('9000090001');
   await expect(results).toBeHidden();
   await input.fill('9000090000');

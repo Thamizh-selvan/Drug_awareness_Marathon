@@ -41,7 +41,7 @@
       for (const participant of data.items) {
         const item = document.createElement('li');
         const details = document.createElement('dl');
-        for (const [label, value] of [['Runner name', participant.name], ['T-shirt printing name', participant.tshirt_name], ['Mobile number (+91)', participant.phone]]) {
+        for (const [label, value] of [['Runner name', participant.name], ['T-shirt printing name', participant.tshirt_name], ['T-shirt number', participant.registration_number], ['Mobile number (+91)', participant.phone]]) {
           const term = document.createElement('dt');
           term.textContent = label;
           const description = document.createElement('dd');

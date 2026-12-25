@@ -249,7 +249,9 @@ def install_payments(application, engine, config, origin, owner_hash, limiter):
     def search_registrations(payload: PhoneSearch, request: Request):
         phone = payload.phone if payload.phone.startswith("+91") else f"+91{payload.phone}"
         with engine.connect() as connection:
-            rows = connection.execute(select(entries.c.name, entries.c.tshirt_name, entries.c.phone).where(
+            rows = connection.execute(select(entries.c.name, entries.c.tshirt_name, entries.c.phone, numbers.c.code.label("registration_number")).outerjoin(
+                numbers, numbers.c.registration_id == entries.c.id,
+            ).where(
                 entries.c.phone == phone,
                 entries.c.status.in_(["CONFIRMED", "PAID_CASH"]),
                 (entries.c.payment_mode == payment_mode) | (entries.c.payment_method == "cash"),
