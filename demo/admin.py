@@ -9,7 +9,7 @@ from pathlib import Path
 from secrets import token_urlsafe
 from threading import BoundedSemaphore
 import time
-from typing import Literal
+from typing import Annotated, Literal
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -23,7 +23,7 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, ValidationError, field_validator
 from sqlalchemy import Column, Float, Integer, MetaData, String, Table, case, delete, func, insert, literal, or_, select, union_all, update
 
 from demo.razorpay_payments import ACKNOWLEDGEMENTS, POLICY_VERSION, ParticipantDetails, allocate_number, bibs, entries, jobs, numbers, race_day_age, refunds, validate_eligibility
@@ -31,6 +31,18 @@ from demo.database import padded_number, serialize_writes
 from demo.confirmations import tshirt_printing_notice
 
 admin_metadata = MetaData()
+postal_states = Table("admin_postal_states", admin_metadata,
+    Column("pincode", String, primary_key=True), Column("state", String, nullable=False))
+
+
+def seed_postal_states(connection):
+    if connection.execute(select(postal_states.c.pincode).limit(1)).first():
+        return
+    path = Path(__file__).resolve().parents[1] / "backend/app/config/india-postal-states.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    connection.execute(insert(postal_states), [{"pincode": pin, "state": state} for pin, state in data["pincodes"].items()])
+
+
 sessions = Table(
     "admin_sessions", admin_metadata,
     Column("token_hash", String, primary_key=True),
@@ -82,6 +94,21 @@ class CashBatch(BaseModel):
     receipt_reference: str = Field(min_length=2, max_length=120)
     cash_received: Literal[True]
     participants: list[CashParticipant] = Field(min_length=1, max_length=100)
+
+
+class OnSpotCashRegistration(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    request_key: UUID
+    name: str = Field(min_length=2, max_length=120)
+    tshirt_name: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=120)]
+    category: Literal["3k", "7k"]
+    phone: str = Field(pattern=r"^\+91[6-9][0-9]{9}$")
+    cash_received: bool = Field(strict=True)
+
+    @field_validator("tshirt_name")
+    @classmethod
+    def printable_name(cls, value):
+        return ParticipantDetails.printable_name(value)
 
 
 class ParticipantEdit(CashParticipant):
@@ -318,6 +345,40 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             saved = connection.execute(select(entries.c.id, entries.c.name, numbers.c.code.label("number")).join(numbers, numbers.c.registration_id == entries.c.id).where(entries.c.cash_batch_id == batch_id).order_by(numbers.c.id)).mappings().all()
         return {"batch_id": batch_id, "total_paise": total, "status": "PAID_CASH", "participants": [{"id": row["id"], "name": row["name"], "registration_number": row["number"]} for row in saved]}
 
+    @application.post("/api/admin/on-spot-registrations", status_code=201)
+    def register_on_spot(payload: OnSpotCashRegistration, request: Request, session=Depends(require_admin)):
+        csrf_check(request, session)
+        if not payload.cash_received:
+            raise HTTPException(422, "Confirm that cash was received in full.")
+        if payload.category not in categories:
+            raise HTTPException(422, "Choose a valid event category.")
+        digest = sha256(("on-spot:" + payload.model_dump_json()).encode()).hexdigest()
+        batch_id = str(payload.request_key)
+        now = datetime.now(timezone.utc).isoformat()
+        with engine.begin() as connection:
+            serialize_writes(connection)
+            previous = connection.execute(select(cash_batches).where(cash_batches.c.id == batch_id)).mappings().first()
+            if previous and previous["request_digest"] != digest:
+                raise HTTPException(409, "This request was already used with different details. Retry the original entry.")
+            if not previous:
+                total = categories[payload.category]
+                receipt = f"ONSPOT-{batch_id}"
+                connection.execute(insert(cash_batches).values(id=batch_id, request_digest=digest, receipt_reference=receipt, total_paise=total, created_at=now))
+                identifier = str(uuid4())
+                connection.execute(insert(entries).values(
+                    **payload.model_dump(mode="json", exclude={"request_key", "cash_received"}),
+                    id=identifier, owner_hash="admin-cash", request_key=batch_id, email="", shirt_size="",
+                    amount_paise=total, currency="INR", status="PAID_CASH", payment_method="cash",
+                    group_name="On-the-spot registration", receipt_reference=receipt, cash_batch_id=batch_id, created_at=now,
+                    **{field: False for field in ACKNOWLEDGEMENTS},
+                ))
+                allocate_number(connection, identifier)
+                connection.execute(insert(audit).values(action="on_spot_cash_created", record_id=identifier, credential=session["credential"], fields="[]", created_at=now))
+            else:
+                total = previous["total_paise"]
+            saved = connection.execute(select(entries.c.id, entries.c.name, numbers.c.code.label("number")).join(numbers, numbers.c.registration_id == entries.c.id).where(entries.c.cash_batch_id == batch_id)).mappings().one()
+        return {"total_paise": total, "status": "PAID_CASH", "id": saved["id"], "name": saved["name"], "registration_number": saved["number"]}
+
     @application.patch("/api/admin/registrations/{identifier}")
     def edit_participant(identifier: UUID, payload: ParticipantEdit, request: Request, session=Depends(require_admin)):
         csrf_check(request, session)
@@ -474,10 +535,11 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
     ).subquery()
     records = select(
         combined, numbers.c.code.label("registration_number"),
+        postal_states.c.state.label("state"),
         numbers.c.id.is_not(None).label("has_issued_number"),
         select(bibs.c.id).where(bibs.c.registration_id == combined.c.id).exists().label("has_bib_history"),
         select(jobs.c.registration_id).where(jobs.c.registration_id == combined.c.id).exists().label("has_confirmation"),
-    ).outerjoin(numbers, numbers.c.registration_id == combined.c.id).subquery()
+    ).outerjoin(numbers, numbers.c.registration_id == combined.c.id).outerjoin(postal_states, postal_states.c.pincode == combined.c.pincode).subquery()
 
     def deletion_blocked_reason(row):
         if row["source"] == "cash" or row["status"] not in {"PENDING", "FAILED", "CANCELLED"}:
@@ -525,6 +587,8 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
         status: Literal["all", "PAID_CASH", "CREATING_ORDER", "PENDING", "CONFIRMED", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED", "SUCCESS", "CANCELLED"] = "all",
         shirt_size: str = Query("", max_length=8),
         differently_abled: Literal["all", "yes", "not_selected", "not_recorded"] = "all",
+        district: str = Query("", max_length=120),
+        state: str = Query("", max_length=120),
     ):
         statement = select(records)
         if source != "all":
@@ -537,6 +601,10 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             statement = statement.where(records.c.shirt_size == shirt_size)
         if differently_abled != "all":
             statement = statement.where(records.c.is_differently_abled.is_({"yes": True, "not_selected": False, "not_recorded": None}[differently_abled]))
+        for field, value in (("district", district), ("state", state)):
+            if value:
+                key = func.lower(func.trim(func.coalesce(records.c[field], "")))
+                statement = statement.where(key == ("" if value == "__unknown__" else value.strip().lower()))
         if query.strip():
             statement = statement.where(or_(*(records.c[field].contains(query.strip(), autoescape=True) for field in ("id", "name", "tshirt_name", "email", "phone", "order_id", "payment_id", "bib", "registration_number", "group_name", "receipt_reference", "area_name", "post", "taluk", "district", "pincode"))))
         return statement
@@ -551,6 +619,13 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             result.update(race_day_age=age, competitive_prize_eligible=category["min_age"] <= age < category.get("prize_max_age_exclusive", float("inf")))
         return result
 
+    def location_counts(connection, statement, field):
+        matching = statement.subquery()
+        label = func.trim(func.coalesce(matching.c[field], ""))
+        key = func.lower(label)
+        groups = connection.execute(select(key.label("value"), func.min(label).label("label"), func.count().label("count")).group_by(key).order_by(func.count().desc(), key)).mappings().all()
+        return [{"value": row["value"] or "__unknown__", "label": row["label"] or "Unknown", "count": row["count"]} for row in groups]
+
     @application.get("/api/admin/registrations")
     def registrations_list(request: Request, session=Depends(require_admin), statement=Depends(filtered_records), page: int = Query(1, ge=1, le=10000), page_size: int = Query(25, ge=1, le=100)):
         with engine.connect() as connection:
@@ -562,7 +637,9 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
                     (matching.c.source == "razorpay") & (matching.c.payment_mode == "live") & (matching.c.status == "CONFIRMED")),
             ))
             rows = connection.execute(statement.order_by(records.c.created_at.desc(), records.c.id, records.c.source).offset((page - 1) * page_size).limit(page_size)).mappings().all()
-        return {"items": [award_details(row) for row in rows], "total": total, "page": page, "page_size": page_size, "differently_abled_paid_count": opted_in_paid}
+            locations = {f"{field}s": location_counts(connection, statement, field) for field in ("district", "state")}
+            location_options = {f"{field}s": location_counts(connection, select(records), field) for field in ("district", "state")}
+        return {"items": [award_details(row) for row in rows], "total": total, "page": page, "page_size": page_size, "differently_abled_paid_count": opted_in_paid, "locations": locations, "location_options": location_options}
 
     @application.post("/api/admin/export")
     def excel_export(request: Request, session=Depends(require_admin), statement=Depends(filtered_records), export_type: Literal["registrations", "tshirts", "contacts"] = "registrations"):
@@ -594,7 +671,7 @@ def install_admin(application, engine, config, public_origin, demo_entries, demo
             ("payment_id", "Razorpay payment"), ("refunded_paise", "Refunded (INR)"),
             ("email_status", "Confirmation email"), ("pdf_ready", "PDF generated"),
             ("registration_number", "Registration number"), ("area_name", "Area name"), ("post", "Post"),
-            ("taluk", "Taluk"), ("district", "District"), ("pincode", "PIN code"),
+            ("taluk", "Taluk"), ("district", "District"), ("state", "State / UT (PIN reference)"), ("pincode", "PIN code"),
             ("group_name", "School / group"), ("receipt_reference", "Cash receipt reference"),
             ("tshirt_name", "T-shirt printing name"), ("date_of_birth", "Date of birth"), ("prize_division", "Prize division"),
             ("race_day_age", "Age on race day"), ("competitive_prize_eligible", "Competitive prize age eligibility"),

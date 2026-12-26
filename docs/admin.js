@@ -10,6 +10,14 @@
   const dialog = document.getElementById('registration-details');
   const cashDialog = document.getElementById('cash-dialog');
   const cashForm = document.getElementById('cash-form');
+  const onSpotDialog = document.getElementById('on-spot-dialog');
+  const onSpotForm = document.getElementById('on-spot-form');
+  const onSpotInputs = document.getElementById('on-spot-inputs');
+  const onSpotNotice = document.getElementById('on-spot-notice');
+  const onSpotSave = document.getElementById('on-spot-save');
+  let onSpotKey;
+  let onSpotPending = null;
+  let onSpotSaving = false;
   const editDialog = document.getElementById('edit-dialog');
   const editForm = document.getElementById('edit-form');
   const cashPreview = document.getElementById('cash-preview');
@@ -57,9 +65,15 @@
     document.getElementById('detail-values').replaceChildren();
     document.getElementById('result-count').textContent = '';
     document.getElementById('differently-abled-count').textContent = '';
+    clearLocations(true);
     document.getElementById('detail-whatsapp').replaceChildren();
     dialog.close(); filters.reset();
     cashDialog.close(); editDialog.close(); cashForm.reset(); editForm.reset();
+    onSpotDialog.close(); onSpotForm.reset(); onSpotInputs.disabled = false;
+    onSpotPending = null; onSpotKey = null; onSpotNotice.textContent = '';
+    document.getElementById('on-spot-number').textContent = '';
+    document.getElementById('on-spot-player').textContent = '';
+    document.getElementById('on-spot-result').hidden = true;
     selectedItem = null; cashPlayers = []; cashKey = null; importSequence++;
     cashPreview.replaceChildren(); document.getElementById('cash-results').replaceChildren();
     document.getElementById('cash-file').value = '';
@@ -82,7 +96,9 @@
     if (!response.ok) {
       if (response.status === 401) showLogin('Session expired. Sign in again.');
       const data = await response.json().catch(() => ({}));
-      throw new Error(typeof data.detail === 'string' ? data.detail : 'The request could not be completed.');
+      const error = new Error(typeof data.detail === 'string' ? data.detail : 'The request could not be completed.');
+      error.status = response.status;
+      throw error;
     }
     if (csrf) touchSession();
     return response;
@@ -240,6 +256,44 @@
       }
     }
   });
+  function clearLocations(clearOptions = false) {
+    document.getElementById('location-summary').hidden = true;
+    document.getElementById('location-registration-count').textContent = '';
+    for (const field of ['district', 'state']) {
+      document.getElementById(`location-${field}-rows`).replaceChildren();
+      document.getElementById(`location-${field}-count`).textContent = '';
+      document.getElementById(`location-${field}-unknown`).textContent = '';
+      if (clearOptions) filters.elements.namedItem(field).replaceChildren(new Option(field === 'district' ? 'All districts' : 'All states / UTs', ''));
+    }
+  }
+  function renderLocations(result) {
+    if (!result.locations || !result.location_options) return;
+    for (const field of ['district', 'state']) {
+      const select = filters.elements.namedItem(field);
+      const selected = select.value;
+      const options = result.location_options[`${field}s`];
+      select.replaceChildren(new Option(field === 'district' ? 'All districts' : 'All states / UTs', '', true, !selected));
+      for (const item of [...options].sort((first, second) => first.label.localeCompare(second.label))) select.add(new Option(item.label, item.value));
+      if (selected && !options.some(item => item.value === selected)) select.add(new Option(selected === '__unknown__' ? 'Unknown' : selected, selected));
+      select.value = selected;
+      const groups = result.locations[`${field}s`];
+      document.getElementById(`location-${field}-count`).textContent = groups.filter(item => item.value !== '__unknown__').length;
+      document.getElementById(`location-${field}-unknown`).textContent = `${groups.find(item => item.value === '__unknown__')?.count ?? 0} registrations: Unknown`;
+      const body = document.getElementById(`location-${field}-rows`);
+      body.replaceChildren();
+      for (const item of groups) {
+        const row = document.createElement('tr');
+        for (const value of [item.label, item.count]) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
+        body.append(row);
+      }
+      if (!groups.length) {
+        const row = document.createElement('tr'); const cell = document.createElement('td');
+        cell.colSpan = 2; cell.textContent = 'No matching registrations.'; row.append(cell); body.append(row);
+      }
+    }
+    document.getElementById('location-registration-count').textContent = result.total;
+    document.getElementById('location-summary').hidden = false;
+  }
   async function load() {
     if (!csrf) return;
     selectedEntries.clear();
@@ -247,6 +301,7 @@
     currentRequest?.abort(); currentRequest = new AbortController();
     const current = ++sequence;
     workspace.setAttribute('aria-busy', 'true'); message('Loading registrations...');
+    clearLocations();
     updateSelection();
     try {
       const response = await api(`/api/admin/registrations?${parameters()}`, { signal: AbortSignal.any([currentRequest.signal, AbortSignal.timeout(15000)]) });
@@ -255,7 +310,7 @@
       items = result.items; total = result.total;
       document.getElementById('differently-abled-count').textContent = `Differently-abled opt-ins (paid, matching filters): ${result.differently_abled_paid_count ?? 0}`;
       if (page > 1 && !items.length) { page = 1; await load(); return; }
-      render(); message('');
+      render(); renderLocations(result); message('');
     } catch (error) {
       if (current === sequence && error.name !== 'AbortError') {
         items = []; rows.replaceChildren(); message(error.message, true);
@@ -312,7 +367,7 @@
       ['Guardian consent', item.guardian_consent ? 'Yes' : 'Not recorded / not required'],
       ['Registration number', item.registration_number], ['School / group', item.group_name], ['Cash receipt', item.receipt_reference],
       ['Differently abled (self-declared)', item.is_differently_abled === true ? 'Yes' : item.is_differently_abled === false ? 'Not selected' : 'Not recorded'],
-      ['Area name', item.area_name], ['Post', item.post], ['Taluk', item.taluk], ['District', item.district], ['PIN code', item.pincode],
+      ['Area name', item.area_name], ['Post', item.post], ['Taluk', item.taluk], ['District', item.district], ['State / UT (PIN reference)', item.state || 'Unknown'], ['PIN code', item.pincode],
       ['Source', item.source], ['Category', item.category.toUpperCase()], ['T-shirt size', item.shirt_size],
       ['Original payment', money(item.amount_paise, item.currency)], ['Upgrade cash', money(item.upgrade_cash_paise || 0, item.currency)],
       ['Total including upgrade', money(totalPaid(item), item.currency)], ['Upgrade cash receipt', item.upgrade_receipt_reference], ['Upgraded at', item.upgraded_at ? date(item.upgraded_at) : null],
@@ -368,6 +423,66 @@
     editForm.elements.upgrade_cash_received.checked = false;
     editForm.elements.upgrade_receipt_reference.value = '';
     updateUpgrade();
+  });
+  function updateOnSpot() {
+    const name = onSpotForm.elements.name;
+    name.setCustomValidity(name.value.trim().length < 2 ? 'Enter the player name.' : '');
+    const printingName = onSpotForm.elements.tshirt_name;
+    printingName.setCustomValidity(!printingName.value.trim() || /\p{C}/u.test(printingName.value) ? 'Enter a single-line T-shirt name without control characters.' : '');
+    document.getElementById('on-spot-total').textContent = `Cash due: ${money(Number(onSpotForm.elements.category.selectedOptions[0].dataset.amount))}`;
+  }
+  function resetOnSpot() {
+    onSpotForm.reset(); onSpotForm.hidden = false; onSpotInputs.disabled = false;
+    onSpotKey = crypto.randomUUID(); onSpotPending = null; onSpotNotice.textContent = '';
+    onSpotSave.disabled = false; onSpotSave.textContent = 'Record paid cash';
+    document.getElementById('on-spot-result').hidden = true;
+    document.getElementById('on-spot-number').textContent = '';
+    document.getElementById('on-spot-player').textContent = '';
+    updateOnSpot(); onSpotForm.elements.name.focus();
+  }
+  document.getElementById('new-on-spot').addEventListener('click', () => {
+    if (onSpotSaving) return;
+    if (!onSpotPending) resetOnSpot();
+    onSpotDialog.showModal();
+    if (!onSpotPending) onSpotForm.elements.name.focus();
+  });
+  document.getElementById('on-spot-next').addEventListener('click', resetOnSpot);
+  document.getElementById('close-on-spot').addEventListener('click', () => { if (!onSpotSaving) onSpotDialog.close(); });
+  onSpotDialog.addEventListener('cancel', event => { if (onSpotSaving) event.preventDefault(); });
+  onSpotForm.addEventListener('input', event => {
+    if (event.target.name !== 'cash_received') onSpotForm.elements.cash_received.checked = false;
+    updateOnSpot();
+  });
+  onSpotForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (onSpotSaving || !onSpotForm.reportValidity()) return;
+    const session = csrf;
+    const phone = onSpotForm.elements.phone.value.trim();
+    onSpotPending ||= { request_key: onSpotKey, name: onSpotForm.elements.name.value.trim(), tshirt_name: onSpotForm.elements.tshirt_name.value, category: onSpotForm.elements.category.value, phone: phone.startsWith('+91') ? phone : `+91${phone}`, cash_received: onSpotForm.elements.cash_received.checked };
+    onSpotSaving = true; onSpotInputs.disabled = true; onSpotSave.disabled = true;
+    onSpotNotice.textContent = 'Saving cash registration...';
+    try {
+      const result = await (await api('/api/admin/on-spot-registrations', { method: 'POST', body: JSON.stringify(onSpotPending) })).json();
+      if (!csrf || csrf !== session) return;
+      onSpotPending = null; onSpotForm.hidden = true;
+      document.getElementById('on-spot-number').textContent = result.registration_number;
+      document.getElementById('on-spot-player').textContent = result.name;
+      document.getElementById('on-spot-result').hidden = false;
+      onSpotNotice.textContent = `Paid by cash / ${money(result.total_paise)}`;
+      document.getElementById('on-spot-next').focus();
+      await load();
+    } catch (error) {
+      if (csrf === session) {
+        if (error.status >= 400 && error.status < 500 && error.status !== 409) onSpotPending = null;
+        onSpotNotice.textContent = onSpotPending ? `${error.message} Save not confirmed. Retry this same registration.` : error.message;
+      }
+    } finally {
+      onSpotSaving = false;
+      if (csrf === session) {
+        onSpotInputs.disabled = Boolean(onSpotPending); onSpotSave.disabled = false;
+        onSpotSave.textContent = onSpotPending ? 'Retry same registration' : 'Record paid cash';
+      }
+    }
   });
   function updateCashTotal() {
     const bulk = cashForm.elements.entry_mode.value === 'csv';

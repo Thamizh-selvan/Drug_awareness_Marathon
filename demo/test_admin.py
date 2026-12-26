@@ -15,7 +15,7 @@ import pytest
 from openpyxl import load_workbook
 from sqlalchemy import create_engine, insert, select, update
 
-from demo.admin import CashBatch, PASSWORD_HASHER, attempts, audit, cash_batches, event_day, sessions
+from demo.admin import CashBatch, PASSWORD_HASHER, attempts, audit, cash_batches, event_day, postal_states, seed_postal_states, sessions
 from demo.app import create_app, payments as demo_payments, registrations as demo_entries
 from demo.razorpay_payments import bibs, entries, jobs, numbers, refunds
 from demo.test_razorpay import PARTICIPANT_RULES
@@ -30,6 +30,94 @@ def admin_site(tmp_path):
     with patch.dict("os.environ", environment):
         with TestClient(create_app(database), headers={"X-Demo-Request": "1", "Origin": "http://testserver"}) as client:
             yield client, password, database
+
+
+def test_admin_location_filters_and_full_result_counts(admin_site):
+    client, password, database = admin_site
+    assert client.get("/api/admin/registrations", params={"state": "tamil nadu"}).status_code == 401
+    engine = create_engine(f"sqlite:///{database}")
+    reference = json.loads((Path(__file__).resolve().parents[1] / "backend/app/config/india-postal-states.json").read_text(encoding="utf-8"))
+    ambiguous_pin = reference["ambiguous_pincodes"][0]
+    with engine.begin() as connection:
+        seed_postal_states(connection)
+        assert connection.scalar(select(postal_states.c.state).where(postal_states.c.pincode == "636109")) == "Tamil Nadu"
+        assert connection.scalar(select(postal_states.c.state).where(postal_states.c.pincode == ambiguous_pin)) is None
+        for index, (district, pincode, status) in enumerate([
+            ("Salem", "636109", "CONFIRMED"), (" SALEM ", "636109", "PENDING"),
+            ("Bengaluru", "560001", "PAID_CASH"), ("", "999999", "FAILED"),
+            ("", ambiguous_pin, "FAILED"),
+        ]):
+            connection.execute(insert(entries).values(id=str(uuid4()), owner_hash="location-fixture", request_key=str(uuid4()), name=f"Location Runner {index}", email="location@example.com", phone="+919000090000", category="3k", shirt_size="36", amount_paise=25000, currency="INR", district=district, pincode=pincode, status=status, payment_mode="live", payment_method="cash" if status == "PAID_CASH" else "razorpay", created_at="2026-12-19T00:00:00+00:00"))
+    client.headers["X-Admin-CSRF"] = client.post("/api/admin/login", json={"password": password}).json()["csrf"]
+    result = client.get("/api/admin/registrations", params={"page_size": 1}).json()
+    assert result["total"] == 5 and len(result["items"]) == 1
+    assert {item["value"]: item["count"] for item in result["locations"]["districts"]} == {"salem": 2, "bengaluru": 1, "__unknown__": 2}
+    assert {item["value"]: item["count"] for item in result["locations"]["states"]} == {"tamil nadu": 2, "karnataka": 1, "__unknown__": 2}
+    for filters, expected in [({"district": "sAlEm"}, 2), ({"state": "Tamil Nadu"}, 2), ({"state": "tamil nadu", "status": "PENDING"}, 1), ({"state": "karnataka", "source": "cash"}, 1), ({"district": "salem", "state": "karnataka"}, 0), ({"state": "__unknown__"}, 2), ({"district": "%"}, 0), ({"query": "Location Runner 0"}, 1)]:
+        response = client.get("/api/admin/registrations", params=filters)
+        assert response.status_code == 200
+        filtered = response.json()
+        assert filtered["total"] == expected
+        assert sum(item["count"] for item in filtered["locations"]["states"]) == expected
+        assert sum(item["count"] for item in filtered["locations"]["districts"]) == expected
+        assert len(filtered["location_options"]["states"]) == 3
+    exported = client.post("/api/admin/export", params={"state": "karnataka"})
+    assert exported.status_code == 200
+    workbook = load_workbook(BytesIO(exported.content), read_only=True)
+    rows = list(workbook.active.values)
+    assert len(rows) == 2
+    assert rows[1][rows[0].index("State / UT (PIN reference)")] == "Karnataka"
+    workbook.close()
+    engine.dispose()
+
+
+def test_on_spot_cash_minimal_fields_and_shared_numbers(admin_site):
+    client, password, database = admin_site
+    payload = {"request_key": str(uuid4()), "name": "Quick Runner", "tshirt_name": "  Quick Runner  ", "category": "7k", "phone": "+919000090000", "cash_received": True}
+    endpoint = "/api/admin/on-spot-registrations"
+    assert client.post(endpoint, json=payload).status_code == 401
+    csrf = client.post("/api/admin/login", json={"password": password}).json()["csrf"]
+    assert client.post(endpoint, json=payload).status_code == 403
+    client.headers["X-Admin-CSRF"] = csrf
+    for changes in ({"cash_received": False}, {"cash_received": "true"}, {"phone": "123"}, {"category": "10k"}, {"tshirt_name": "   "}, {"tshirt_name": "bad\nname"}, {"amount_paise": 1}):
+        assert client.post(endpoint, json={**payload, **changes}).status_code == 422
+    normal = client.post("/api/admin/cash-registrations", json=cash_payload()).json()
+    assert normal["participants"][0]["registration_number"] == "AK 260001"
+    with patch("demo.razorpay_payments.datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2026, 12, 27, tzinfo=timezone.utc)
+        assert client.get("/api/payments/config").json()["registration_open"] is False
+        result = client.post(endpoint, json=payload)
+    assert result.status_code == 201
+    saved = result.json()
+    assert saved["registration_number"] == "AK 260002" and saved["total_paise"] == 30000
+    assert client.post(endpoint, json=payload).json() == saved
+    assert client.post(endpoint, json={**payload, "name": "Changed Runner"}).status_code == 409
+    next_result = client.post(endpoint, json={**payload, "request_key": str(uuid4()), "category": "3k"}).json()
+    assert next_result["registration_number"] == "AK 260003" and next_result["total_paise"] == 25000
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.connect() as connection:
+        row = connection.execute(select(entries).where(entries.c.id == saved["id"])).mappings().one()
+        assert row["status"] == "PAID_CASH" and row["payment_method"] == "cash"
+        assert row["tshirt_name"] == payload["tshirt_name"]
+        for field in ("email", "shirt_size", "date_of_birth", "prize_division", "district", "pincode", "policy_version", "policy_accepted_at"):
+            assert row[field] == ""
+        assert row["is_differently_abled"] is None and row["guardian_consent"] is False and row["rules_acknowledged"] is False
+        assert len(connection.execute(select(audit).where(audit.c.action == "on_spot_cash_created")).all()) == 2
+    listed = next(item for item in client.get("/api/admin/registrations").json()["items"] if item["id"] == saved["id"])
+    assert listed["registration_number"] == saved["registration_number"] and listed["race_day_age"] is None
+    assert listed["can_delete"] is False
+    assert client.post("/api/admin/export").status_code == 200
+    for kind, expected in (("contacts", (payload["name"], payload["phone"])), ("tshirts", (payload["tshirt_name"], "", saved["registration_number"]))):
+        response = client.post("/api/admin/export", params={"export_type": kind, "query": saved["registration_number"]})
+        assert response.status_code == 200
+        workbook = load_workbook(BytesIO(response.content), read_only=True)
+        values = list(workbook.active.values)
+        assert len(values) == 2 and tuple(value or "" for value in values[1]) == expected
+        workbook.close()
+    client.headers["X-Organiser-CSRF"] = client.post("/api/organiser/login", json={"password": ORGANISER_TEST_PASSWORD}).json()["csrf"]
+    organiser = client.get("/api/organiser/event-day", params={"number": "0002"}).json()
+    assert organiser["items"][0]["id"] == saved["id"] and organiser["items"][0]["tshirt_name"] == payload["tshirt_name"]
+    engine.dispose()
 
 
 def test_admin_cash_registration_remains_open_after_public_cutoff(admin_site):

@@ -1,6 +1,79 @@
 import { test, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 
+for (const width of [390, 1440]) test(`admin on-spot cash uses four fields and safe retries at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 1000 });
+  const requests = [];
+  let fail = true;
+  let expired = false;
+  await page.route('**/api/admin/**', route => {
+    const url = new URL(route.request().url());
+    if (expired) return route.fulfill({ status: 401, json: { detail: 'Sign in required.' } });
+    if (url.pathname.endsWith('/session')) return route.fulfill({ json: { csrf: 'on-spot-fixture', idle_seconds: 900 } });
+    if (url.pathname.endsWith('/on-spot-registrations')) {
+      expect(route.request().headers()['x-admin-csrf']).toBe('on-spot-fixture');
+      requests.push(route.request().postDataJSON());
+      if (fail) return route.fulfill({ status: 503, json: { detail: 'Temporary failure.' } });
+      return route.fulfill({ status: 201, json: { id: 'quick-fixture', name: requests.at(-1).name, registration_number: 'AK 261344', status: 'PAID_CASH', total_paise: requests.at(-1).category === '7k' ? 30000 : 25000 } });
+    }
+    return route.fulfill({ json: { items: [], total: 0, page_size: 25 } });
+  });
+  await page.goto('/admin');
+  await page.locator('#new-on-spot').click();
+  const form = page.locator('#on-spot-form');
+  await expect(form.locator('input:not([type="checkbox"]), select')).toHaveCount(4);
+  await form.locator('[name="name"]').fill('<b>Quick Runner</b>');
+  await form.locator('[name="tshirt_name"]').fill('  Quick Print  ');
+  await form.locator('[name="phone"]').fill('9000090000');
+  await form.locator('[name="category"]').selectOption('7k');
+  await expect(page.locator('#on-spot-total')).toContainText('300');
+  await page.locator('#on-spot-save').click();
+  expect(requests).toHaveLength(0);
+  await form.locator('[name="cash_received"]').check();
+  await mkdir('artifacts/admin', { recursive: true });
+  await page.screenshot({ path: `artifacts/admin/on-spot-form-${width}.png`, fullPage: true });
+  expect(await page.locator('#on-spot-dialog').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.locator('#on-spot-save').click();
+  await expect(page.locator('#on-spot-save')).toHaveText('Retry same registration');
+  await expect(form.locator('[name="name"]')).toBeDisabled();
+  await page.locator('#close-on-spot').click();
+  await page.locator('#new-on-spot').click();
+  await expect(form.locator('[name="name"]')).toHaveValue('<b>Quick Runner</b>');
+  fail = false;
+  await page.locator('#on-spot-save').click();
+  await expect(page.locator('#on-spot-number')).toHaveText('AK 261344');
+  await expect(page.locator('#on-spot-player')).toHaveText('<b>Quick Runner</b>');
+  await expect(page.locator('#on-spot-player b')).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toEqual(requests[1]);
+  expect(requests[0]).toEqual({ request_key: expect.any(String), name: '<b>Quick Runner</b>', tshirt_name: '  Quick Print  ', category: '7k', phone: '+919000090000', cash_received: true });
+  await page.screenshot({ path: `artifacts/admin/on-spot-saved-${width}.png`, fullPage: true });
+  await page.locator('#on-spot-next').click();
+  await expect(form.locator('[name="name"]')).toHaveValue('');
+  await expect(form.locator('[name="cash_received"]')).not.toBeChecked();
+  await form.locator('[name="name"]').fill('Next'.repeat(30));
+  await form.locator('[name="tshirt_name"]').fill('Next');
+  await form.locator('[name="phone"]').fill('+919000090001');
+  await form.locator('[name="cash_received"]').check();
+  await page.locator('#on-spot-save').click();
+  await expect(page.locator('#on-spot-result')).toBeVisible();
+  await expect(page.locator('#on-spot-player')).toHaveText('Next'.repeat(30));
+  expect(await page.locator('#on-spot-dialog').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(requests[2].request_key).not.toBe(requests[0].request_key);
+  expect(requests[2].category).toBe('3k');
+  await page.locator('#on-spot-next').click();
+  await form.locator('[name="name"]').fill('Expired Runner');
+  await form.locator('[name="tshirt_name"]').fill('Expired');
+  await form.locator('[name="phone"]').fill('9000090000');
+  await form.locator('[name="cash_received"]').check();
+  expired = true;
+  await page.locator('#on-spot-save').click();
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#on-spot-dialog')).not.toBeVisible();
+  await expect(form.locator('[name="phone"]')).toHaveValue('');
+  await expect(page.locator('#on-spot-player')).toBeEmpty();
+});
+
 for (const width of [390, 1440]) test(`organiser mobile lookup shows numbers and both names at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 });
   const participants = Array.from({ length: 3 }, (_, index) => ({ id: `phone-${index}`, registration_number: `AK 26081${index}`, name: `Participant ${index}`, tshirt_name: `  <b>Print ${index}</b>  `, phone: index < 2 ? '+919000090000' : '+919000090001', category: '3k', shirt_size: '36', revision: 0, registration_revision: 1, tshirt_given: false, goodies_given: false, attended: false }));
@@ -355,6 +428,67 @@ for (const width of [390, 1440]) test(`admin selected deletion is confirmed, pag
   await expect(page.locator('#delete-entries')).toBeEmpty();
   await expect(page.locator('#registration-rows')).toBeEmpty();
   await expect(page.locator('#delete-confirmation')).toHaveValue('');
+});
+
+for (const width of [390, 1440]) test(`admin district and state counts follow filters at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 1000 });
+  let expired = false;
+  let fail = false;
+  let lastParams;
+  const district = { value: 'salem', label: 'Salem', count: 30 };
+  const state = { value: 'tamil nadu', label: 'Tamil Nadu', count: 30 };
+  const unknown = { value: '__unknown__', label: 'Unknown', count: 2 };
+  const unsafe = { value: '<img src=x>', label: '<img src=x>', count: 1 };
+  await page.route('**/api/admin/**', route => {
+    const url = new URL(route.request().url());
+    if (expired) return route.fulfill({ status: 401, json: { detail: 'Sign in required.' } });
+    if (url.pathname.endsWith('/session')) return route.fulfill({ json: { csrf: 'location-fixture', idle_seconds: 900 } });
+    if (fail) return route.fulfill({ status: 503, json: { detail: 'Unavailable.' } });
+    lastParams = url.searchParams;
+    const narrowed = !!lastParams.get('district') || !!lastParams.get('state');
+    const empty = lastParams.get('state') === 'karnataka' && lastParams.get('district') === 'salem';
+    const total = empty ? 0 : narrowed ? 2 : 33;
+    return route.fulfill({ json: { items: [], total, page_size: 25, locations: { districts: empty ? [] : narrowed ? [{ ...district, count: 2 }] : [district, unknown, unsafe], states: empty ? [] : narrowed ? [{ ...state, count: 2 }] : [state, { value: 'karnataka', label: 'Karnataka', count: 1 }, unknown] }, location_options: { districts: [district, unknown, unsafe], states: [state, { value: 'karnataka', label: 'Karnataka', count: 1 }, unknown] } } });
+  });
+  await page.goto('/admin');
+  await expect(page.locator('#location-summary')).toBeVisible();
+  await expect(page.locator('#location-district-count')).toHaveText('2');
+  await expect(page.locator('#location-state-count')).toHaveText('2');
+  await expect(page.locator('#location-registration-count')).toHaveText('33');
+  await expect(page.locator('#location-state-unknown')).toContainText('2 registrations');
+  await page.locator('#location-summary summary').click();
+  await expect(page.locator('#location-district-rows')).toContainText('Salem');
+  await expect(page.locator('#location-district-rows')).toContainText('30');
+  await expect(page.locator('#location-district-rows')).toContainText('<img src=x>');
+  await expect(page.locator('#location-summary img')).toHaveCount(0);
+  await mkdir('artifacts/admin', { recursive: true });
+  await page.screenshot({ path: `artifacts/admin/locations-${width}.png`, fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('#filters [name="district"]').selectOption('salem');
+  await expect(page.locator('#location-registration-count')).toHaveText('2');
+  expect(lastParams.get('district')).toBe('salem');
+  await expect(page.locator('#filters [name="district"]')).toHaveValue('salem');
+  await page.locator('#filters [name="state"]').selectOption('karnataka');
+  await expect(page.locator('#location-registration-count')).toHaveText('0');
+  await expect(page.locator('#location-state-rows')).toContainText('No matching registrations.');
+  await page.locator('#filters button[type="reset"]').click();
+  await expect(page.locator('#location-registration-count')).toHaveText('33');
+  await expect(page.locator('#filters [name="district"]')).toHaveValue('');
+  await expect(page.locator('#filters [name="state"]')).toHaveValue('');
+  fail = true;
+  await page.locator('#refresh').click();
+  await expect(page.locator('#notice')).toHaveText('Unavailable.');
+  await expect(page.locator('#location-summary')).toBeHidden();
+  await expect(page.locator('#location-district-rows')).toBeEmpty();
+  fail = false;
+  await page.locator('#refresh').click();
+  await expect(page.locator('#location-summary')).toBeVisible();
+  expired = true;
+  await page.locator('#refresh').click();
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#location-summary')).toBeHidden();
+  await expect(page.locator('#location-district-rows')).toBeEmpty();
+  await expect(page.locator('#filters [name="state"] option')).toHaveCount(1);
 });
 
 test('admin sign-in, filters, details and export keep participant data protected', async ({ page }) => {

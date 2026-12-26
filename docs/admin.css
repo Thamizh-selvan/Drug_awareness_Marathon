@@ -34,8 +34,20 @@ h2 { margin: 0; font-size: 20px; }
 #login-form { display: grid; gap: 14px; margin-top: 28px; }
 #login-form label { margin-bottom: -9px; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 28px; }
-.filters { display: grid; grid-template-columns: minmax(210px, 2fr) repeat(5, minmax(100px, 1fr)) auto auto; gap: 12px; align-items: end; padding: 18px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; align-items: end; padding: 18px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .filters label, .filters select { min-width: 0; }
+.location-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin: 0; padding: 20px 0; border: 0; }
+.location-totals dd { margin: 6px 0; font-size: 26px; font-weight: 600; }
+.location-totals dt, .location-totals small { overflow-wrap: anywhere; }
+.location-totals small, .location-source { color: var(--muted); font-size: 12px; }
+#location-summary { border-bottom: 1px solid var(--line); }
+#location-summary summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+.location-breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; padding: 12px 0; }
+.location-breakdowns h2 { font-size: 16px; margin-bottom: 10px; }
+.location-breakdowns table { min-width: 0; table-layout: fixed; }
+.location-breakdowns th, .location-breakdowns td { white-space: normal; overflow-wrap: anywhere; }
+.location-breakdowns th:last-child, .location-breakdowns td:last-child { text-align: right; width: 115px; }
+@media (max-width: 620px) { .location-totals { gap: 12px; } .location-totals dd { font-size: 22px; } .location-breakdowns { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
 .cash-whatsapp { display: inline-flex; margin: 10px 0; padding: 7px 10px; border: 1px solid var(--green); border-radius: 4px; color: var(--green); font-weight: 600; text-decoration: none; }
 .cash-whatsapp:hover { background: #e9eeeb; }
 .table-heading { min-height: 68px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
@@ -86,6 +98,7 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .cash-preview { min-width: 1000px; }
 #cash-total { font-weight: 700; }
 #cash-results { padding-left: 24px; overflow-wrap: anywhere; }
+#on-spot-player { overflow-wrap: anywhere; }
 #cash-notice, #edit-notice { color: var(--red); overflow-wrap: anywhere; }
 .status.paid_cash { background: #d9eee3; color: #164b2e; }
 .workspace-tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--line); margin-bottom: 24px; }

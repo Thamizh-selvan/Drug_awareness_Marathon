@@ -58,6 +58,37 @@ def postgres_site():
         administrator.dispose()
 
 
+def test_postgres_on_spot_cash_shares_numbers_under_concurrency(postgres_site):
+    client, _, secret, engine = postgres_site
+    initial = client.post("/api/admin/cash-registrations", json=cash_payload(8))
+    assert initial.status_code == 201
+    order, _ = register(client)
+    payload = {"request_key": str(uuid4()), "name": "On Spot Runner", "tshirt_name": "On Spot", "category": "7k", "phone": "+919000090000", "cash_received": True}
+    normal = cash_payload()
+    normal["receipt_reference"] = "CONCURRENT-REGULAR-CASH"
+    operations = [
+        lambda: client.post("/api/admin/on-spot-registrations", json=payload),
+        lambda: client.post("/api/admin/on-spot-registrations", json=payload),
+        lambda: client.post("/api/admin/cash-registrations", json=normal),
+        lambda: deliver(client, secret, payment_event(order), "evt_on_spot_concurrent"),
+    ]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda operation: operation(), operations))
+    assert [result.status_code for result in results] == [201, 201, 201, 200]
+    assert results[0].json() == results[1].json()
+    quick = results[0].json()
+    online = client.get(f"/api/registrations/{order['id']}").json()
+    assigned = {quick["registration_number"], results[2].json()["participants"][0]["registration_number"], online["registration_number"]}
+    assert assigned == {"AK 260010", "AK 260011", "AK 260012"}
+    with engine.connect() as connection:
+        codes = connection.execute(select(numbers.c.code)).scalars().all()
+        assert len(codes) == len(set(codes)) == 11
+        assert "AK 260009" not in codes
+        assert connection.scalar(select(func.count()).select_from(entries).where(entries.c.cash_batch_id == payload["request_key"])) == 1
+        assert connection.scalar(select(func.count()).select_from(audit).where(audit.c.action == "on_spot_cash_created")) == 1
+    assert client.post("/api/admin/on-spot-registrations", json=payload).json() == quick
+
+
 def test_postgres_event_day_concurrent_saves_preserve_statuses(postgres_site):
     client, _, _, engine = postgres_site
     response = client.post("/api/admin/cash-registrations", json=cash_payload())

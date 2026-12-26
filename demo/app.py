@@ -12,7 +12,7 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from dotenv import load_dotenv
 from demo.razorpay_payments import ACKNOWLEDGEMENTS, install_payments, payment_metadata, registration_availability
-from demo.admin import admin_metadata, install_admin
+from demo.admin import admin_metadata, install_admin, seed_postal_states
 from demo.database import database_engine, serialize_writes
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -92,6 +92,7 @@ def create_app(database_path: Path | None = None, *, database_url: str | None = 
             metadata.create_all(connection)
             payment_metadata.create_all(connection)
             admin_metadata.create_all(connection)
+            seed_postal_states(connection)
             for table_name in ("demo_registrations", "test_registrations"):
                 if "phone" not in {column["name"] for column in inspect(connection).get_columns(table_name)}:
                     connection.exec_driver_sql(f"ALTER TABLE {table_name} ADD COLUMN phone VARCHAR NOT NULL DEFAULT ''")

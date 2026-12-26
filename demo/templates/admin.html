@@ -48,7 +48,7 @@
       </form>
     </section>
     <section id="workspace" hidden>
-      <div class="page-heading"><div><p class="eyebrow">PARTICIPANTS</p><h1>Registrations</h1></div><div class="actions"><button id="new-cash" class="secondary" type="button">Cash registration</button><button id="export-tshirts" class="secondary" type="button" title="Paid registrations only: printing name, size and registration number"><img src="/admin-download.svg" width="18" height="18" alt="">Export T-shirt list</button><button id="export-contacts" class="secondary" type="button" title="Paid registrations only: participant name and contact number"><img src="/admin-download.svg" width="18" height="18" alt="">Export contacts</button><button id="export" class="primary" type="button"><img src="/admin-download.svg" width="18" height="18" alt="">Export Excel</button></div></div>
+      <div class="page-heading"><div><p class="eyebrow">PARTICIPANTS</p><h1>Registrations</h1></div><div class="actions"><button id="new-on-spot" class="primary" type="button">On-the-spot cash</button><button id="new-cash" class="secondary" type="button">Cash registration</button><button id="export-tshirts" class="secondary" type="button" title="Paid registrations only: printing name, size and registration number"><img src="/admin-download.svg" width="18" height="18" alt="">Export T-shirt list</button><button id="export-contacts" class="secondary" type="button" title="Paid registrations only: participant name and contact number"><img src="/admin-download.svg" width="18" height="18" alt="">Export contacts</button><button id="export" class="primary" type="button"><img src="/admin-download.svg" width="18" height="18" alt="">Export Excel</button></div></div>
       <form id="filters" class="filters" role="search">
         <label class="search-field">Search<input type="search" name="query" maxlength="120" placeholder="Player, number, school or receipt" autocomplete="off"></label>
         <label>Source<select name="source"><option value="all">All sources</option><option value="cash">Cash</option><option value="razorpay">Razorpay test</option><option value="simulator">Simulator</option></select></label>
@@ -56,9 +56,23 @@
         <label>Payment status<select name="status"><option value="all">All statuses</option><option value="PAID_CASH">Paid by cash</option><option value="PENDING">Pending</option><option value="CONFIRMED">Confirmed</option><option value="FAILED">Failed</option><option value="CREATING_ORDER">Creating order</option><option value="PARTIALLY_REFUNDED">Partially refunded</option><option value="REFUNDED">Refunded</option><option value="SUCCESS">Simulated success</option><option value="CANCELLED">Cancelled</option></select></label>
         <label>T-shirt<select name="shirt_size"><option value="">All sizes</option>{% for size in sizes %}<option>{{ size }}</option>{% endfor %}<optgroup label="Historical sizes"><option>XS</option><option>S</option><option>M</option><option>L</option><option>XL</option><option>XXL</option></optgroup></select></label>
         <label>Differently abled<select name="differently_abled"><option value="all">All responses</option><option value="yes">Self-declared</option><option value="not_selected">Not selected</option><option value="not_recorded">Not recorded</option></select></label>
+        <label>District<select name="district"><option value="">All districts</option></select></label>
+        <label>State / UT (PIN)<select name="state"><option value="">All states / UTs</option></select></label>
         <button type="reset" class="secondary">Clear filters</button>
         <button id="refresh" type="submit" class="secondary">Refresh</button>
       </form>
+      <section id="location-summary" aria-label="Matching registration locations" hidden>
+        <dl class="location-totals">
+          <div><dt>Known districts</dt><dd id="location-district-count">0</dd><small id="location-district-unknown"></small></div>
+          <div><dt>Known states / UTs (PIN)</dt><dd id="location-state-count">0</dd><small id="location-state-unknown"></small></div>
+          <div><dt>Matching registrations</dt><dd id="location-registration-count">0</dd></div>
+        </dl>
+        <details><summary>Location breakdown</summary><div class="location-breakdowns">
+          <section aria-labelledby="district-breakdown-heading"><h2 id="district-breakdown-heading">Districts</h2><table><thead><tr><th scope="col">District</th><th scope="col">Registrations</th></tr></thead><tbody id="location-district-rows"></tbody></table></section>
+          <section aria-labelledby="state-breakdown-heading"><h2 id="state-breakdown-heading">States / UTs (PIN)</h2><table><thead><tr><th scope="col">State / UT</th><th scope="col">Registrations</th></tr></thead><tbody id="location-state-rows"></tbody></table></section>
+        </div></details>
+        <p class="location-source">PIN reference: <a href="https://www.geonames.org/" target="_blank" rel="noopener noreferrer">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>)</p>
+      </section>
       <div class="table-heading"><p id="result-count" aria-live="polite"></p><label>Rows<select id="page-size"><option>25</option><option>50</option><option>100</option></select></label></div>
       <div class="selection-actions"><span id="selection-count" role="status">0 selected on this page</span><button id="delete-selected" class="danger" type="button" disabled><img src="/admin-delete.svg" width="18" height="18" alt=""><span>Delete selected (0)</span></button></div>
       <p id="differently-abled-count" aria-live="polite"></p>
@@ -84,6 +98,28 @@
       <label class="cash-consent"><input name="upgrade_cash_received" type="checkbox" required><span>The participant requested 7K and the full fee difference has been received in cash.</span></label>
     </fieldset>
     <button class="primary" type="submit">Save changes</button></form></dialog>
+  <dialog id="on-spot-dialog" aria-labelledby="on-spot-title">
+    <div class="dialog-heading"><h2 id="on-spot-title">On-the-spot cash</h2><button id="close-on-spot" class="secondary" type="button">Close</button></div>
+    <p id="on-spot-notice" role="status" aria-live="polite"></p>
+    <form id="on-spot-form">
+      <fieldset id="on-spot-inputs">
+        <div class="participant-fields">
+          <label>Player name<input name="name" minlength="2" maxlength="120" required autocomplete="off"></label>
+          <label>T-shirt name<input name="tshirt_name" maxlength="120" required autocomplete="off" spellcheck="false"></label>
+          <label>Category<select name="category" required>{% for category in categories %}<option value="{{ category.id }}" data-amount="{{ category.fee_inr * 100 }}">{{ category.id|upper }} - INR {{ category.fee_inr }}</option>{% endfor %}</select></label>
+          <label>Phone number<input name="phone" type="tel" pattern="(\+91)?[6-9][0-9]{9}" maxlength="13" required autocomplete="off" title="10-digit Indian mobile number, optionally prefixed with +91"></label>
+        </div>
+        <p>7K: age 15+. Age eligibility and guardian consent require organiser verification at the desk.</p>
+        <p id="on-spot-total"></p>
+        <label class="cash-consent"><input name="cash_received" type="checkbox" required>Cash received in full</label>
+      </fieldset>
+      <button id="on-spot-save" class="primary" type="submit">Record paid cash</button>
+    </form>
+    <section id="on-spot-result" hidden aria-label="Registration saved">
+      <p>Registration number</p><h2 id="on-spot-number"></h2><p id="on-spot-player"></p>
+      <button id="on-spot-next" class="primary" type="button">Next player</button>
+    </section>
+  </dialog>
   <dialog id="cash-dialog" aria-labelledby="cash-title"><div class="dialog-heading"><h2 id="cash-title">Cash registration</h2><button id="close-cash" class="secondary" type="button">Close</button></div><p id="cash-notice" role="status"></p>
     <form id="cash-form">
       <fieldset id="cash-inputs">
